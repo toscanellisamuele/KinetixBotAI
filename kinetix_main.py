@@ -19,7 +19,7 @@ db = DatabaseManager()
 ai = AIEngine()
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
-# Inizializzazione X (Twitter) API
+# Inizializzazione X (Twitter) API - v1.1 per Media, v2 per Tweets
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
 api_x = tweepy.API(auth, wait_on_rate_limit=True)
@@ -41,12 +41,16 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Recupera notizie con filtri di esclusione sportiva e query mirata."""
+    """Recupera solo notizie recenti con filtri di esclusione sportiva."""
     exclude_terms = "-nfl -nba -nhl -soccer -football -playoffs -jets -broncos -lions -texans -penguins"
     query = f"(stock+market+OR+wall+street+OR+crypto+analysis) {exclude_terms}"
     
+    # FORZATURA FRESCHEZZA: Chiediamo solo notizie delle ultime 2 ore
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')
+    
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
+        f"from={from_time}&"
         f"searchIn=title&" 
         f"language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
     )
@@ -93,7 +97,7 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Posta analisi su X."""
+    """Posta analisi su X con lo stesso formato di Telegram."""
     chart_filename = f"chart_x_{analysis['ticker']}.png"
     chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     try:
@@ -116,12 +120,12 @@ def send_to_x(analysis):
         print(f"Errore X: {e}")
 
 async def process_cycle():
-    """Logica principale con HASH del TITOLO per bloccare i duplicati."""
+    """Logica principale: filtra, analizza e distribuisce."""
     print(f"--- Ciclo avviato: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     articles = fetch_from_news_api()
     
     for article in articles:
-        # HASH basato sul TITOLO per stabilità contro URL dinamici
+        # HASH del TITOLO per stabilità contro URL dinamici
         title_for_hash = article['title'].strip().lower()
         url_hash = hashlib.md5(title_for_hash.encode()).hexdigest()
         
@@ -136,7 +140,6 @@ async def process_cycle():
             analysis['url_hash'] = url_hash
             
             if analysis['ticker'] == 'NONE' or analysis['score'] < 2:
-                # Salviamo l'hash per non rielaborare la stessa spazzatura
                 db.save_news({"url_hash": url_hash, "ticker": "NONE", "score": 1, "sentiment": "neutral"})
                 continue
 
@@ -160,9 +163,8 @@ async def process_cycle():
             continue
 
 async def main_loop():
-    """Mantiene il loop attivo e gestisce lo sleep dinamico."""
+    """Mantiene il loop attivo gestendo avvio e attesa."""
     print("🚀 Kinetix AI Automation Operational...")
-    # Piccolo ritardo per dare tempo a Docker/Koyeb di inizializzare i socket
     await asyncio.sleep(5) 
     
     while True:
