@@ -94,8 +94,6 @@ async def send_to_telegram(analysis):
 def send_to_x(analysis):
     """Posta analisi su X usando lo stesso formato grafico di Telegram."""
     print(f"🐦 Tentativo di post su X per {analysis['ticker']}...")
-    
-    # Generiamo lo stesso grafico istituzionale usato per TG
     chart_filename = f"chart_x_{analysis['ticker']}.png"
     chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     
@@ -103,14 +101,12 @@ def send_to_x(analysis):
         media_id = None
         if chart_exists:
             try:
-                # Caricamento del grafico (API v1.1)
                 media = api_x.media_upload(chart_filename)
                 media_id = media.media_id
                 print(f"📸 Grafico {analysis['ticker']} caricato su X.")
             except Exception as e:
                 print(f"⚠️ Immagine non caricata su X (API v1.1 limit): {e}")
 
-        # Invio del Tweet (usa API v2 via tweepy.Client)
         if media_id:
             client_x.create_tweet(
                 text=analysis.get('x_tweet', 'Market Update'), 
@@ -125,7 +121,6 @@ def send_to_x(analysis):
         db.mark_as_posted(analysis['url_hash'], "x")
         print(f"✅ Tweet inviato con successo per {analysis['ticker']}!")
 
-        # Pulizia: rimuoviamo il file temporaneo dopo l'invio
         if os.path.exists(chart_filename):
             os.remove(chart_filename)
 
@@ -138,12 +133,17 @@ async def process_cycle():
     articles = fetch_from_news_api()
     
     for article in articles:
-        url_hash = hashlib.md5(article['url'].encode()).hexdigest()
+        # PULIZIA URL: Rimuove parametri per evitare hash diversi della stessa news
+        clean_url = article['url'].split('?')[0].split('#')[0]
+        url_hash = hashlib.md5(clean_url.encode()).hexdigest()
         
-        if db.is_news_processed(url_hash):
+        # DEBUG DUPLICATI
+        is_dup = db.is_news_processed(url_hash)
+        if is_dup:
+            print(f"⏩ Salto duplicato: {article['title'][:40]}... (Hash: {url_hash})")
             continue
             
-        print(f"Elaborazione: {article['title'][:50]}...")
+        print(f"🔍 Elaborazione Nuova: {article['title'][:50]}...")
         
         full_text = f"{article['title']}. {article['description']}"
         try:
@@ -157,6 +157,7 @@ async def process_cycle():
             print(f"Analisi AI fallita: {e}")
             continue
 
+        # SALVATAGGIO SU DATABASE (Fondamentale per il blocco duplicati)
         db.save_news({
             "url_hash": url_hash,
             "ticker": analysis['ticker'],
