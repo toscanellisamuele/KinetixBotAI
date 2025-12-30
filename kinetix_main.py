@@ -20,7 +20,7 @@ ai = AIEngine()
 # Bot asincrono per python-telegram-bot v20+
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
-# Inizializzazione X (Twitter) API
+# Inizializzazione X (Twitter) API - v1.1 per Media, v2 per Tweets
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
 api_x = tweepy.API(auth, wait_on_rate_limit=True)
@@ -43,7 +43,6 @@ def get_dynamic_sleep_time():
 
 def fetch_from_news_api():
     """Recupera le ultime notizie finanziarie con query restrittiva."""
-    # MODIFICA 1: Query ottimizzata per evitare notizie non finanziarie (sport, ecc.)
     query = "(stock+market+OR+wall+street+OR+crypto+analysis+OR+earnings+report)"
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
@@ -93,25 +92,25 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Posta analisi su X usando API v2 per il testo e v1.1 per i media."""
+    """Posta analisi su X usando lo stesso formato grafico di Telegram."""
     print(f"🐦 Tentativo di post su X per {analysis['ticker']}...")
     
-    # Generiamo il grafico specifico per X
-    chart_exists = generate_5day_chart(analysis['ticker'], "chart_x.png")
+    # Generiamo lo stesso grafico istituzionale usato per TG
+    chart_filename = f"chart_x_{analysis['ticker']}.png"
+    chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     
     try:
         media_id = None
-        # Tentativo di caricamento immagine (usa API v1.1 via tweepy.API)
         if chart_exists:
             try:
-                media = api_x.media_upload("chart_x.png")
+                # Caricamento del grafico (API v1.1)
+                media = api_x.media_upload(chart_filename)
                 media_id = media.media_id
-                print("📸 Immagine caricata correttamente su X.")
+                print(f"📸 Grafico {analysis['ticker']} caricato su X.")
             except Exception as e:
                 print(f"⚠️ Immagine non caricata su X (API v1.1 limit): {e}")
 
         # Invio del Tweet (usa API v2 via tweepy.Client)
-        # Se media_id è presente lo aggiunge, altrimenti manda solo testo
         if media_id:
             client_x.create_tweet(
                 text=analysis.get('x_tweet', 'Market Update'), 
@@ -125,6 +124,10 @@ def send_to_x(analysis):
         db.update_x_limit()
         db.mark_as_posted(analysis['url_hash'], "x")
         print(f"✅ Tweet inviato con successo per {analysis['ticker']}!")
+
+        # Pulizia: rimuoviamo il file temporaneo dopo l'invio
+        if os.path.exists(chart_filename):
+            os.remove(chart_filename)
 
     except Exception as e:
         print(f"❌ Errore critico X (v2): {e}")
@@ -147,7 +150,6 @@ async def process_cycle():
             analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
             
-            # Filtro di sicurezza aggiuntivo se l'AI rileva 'NONE' o ticker non valido
             if analysis['ticker'] == 'NONE' or analysis['score'] < 2:
                 continue
 
@@ -178,7 +180,6 @@ async def process_cycle():
         if analysis['score'] == 10 or (analysis['score'] >= 7 and time_diff.total_seconds() > 3600):
             send_to_x(analysis)
 
-# MODIFICA 2: Gestione corretta dell'Event Loop per evitare 'RuntimeError: Event loop is closed'
 async def main_loop():
     """Mantiene il loop attivo senza chiudere l'event loop di asyncio."""
     print("🚀 Kinetix AI Automation Operational...")
@@ -190,7 +191,7 @@ async def main_loop():
             
         sleep_time = get_dynamic_sleep_time()
         print(f"💤 Prossimo ciclo tra {sleep_time/60} minuti...")
-        await asyncio.sleep(sleep_time) # Pausa asincrona corretta
+        await asyncio.sleep(sleep_time) 
 
 if __name__ == "__main__":
     try:
