@@ -42,8 +42,14 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Recupera le ultime notizie finanziarie."""
-    url = f"https://newsapi.org/v2/everything?q=finance+OR+stock+OR+crypto&language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
+    """Recupera le ultime notizie finanziarie con query restrittiva."""
+    # MODIFICA 1: Query ottimizzata per evitare notizie non finanziarie (sport, ecc.)
+    query = "(stock+market+OR+wall+street+OR+crypto+analysis+OR+earnings+report)"
+    url = (
+        f"https://newsapi.org/v2/everything?q={query}&"
+        f"searchIn=title,description&"
+        f"language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
+    )
     try:
         response = requests.get(url)
         if response.status_code == 200:
@@ -61,16 +67,10 @@ async def send_to_telegram(analysis):
         print(f"ℹ️ Nessun iscritto per {analysis['ticker']}. Salto Telegram.")
         return
 
-    # Genera il grafico con lo zoom configurato in chart_generator
     success = generate_5day_chart(analysis['ticker'], "chart.png")
-    if success:
-        print(f"✅ Grafico generato con successo per {analysis['ticker']}")
-    else:
-        print(f"⚠️ Fallimento generazione grafico per {analysis['ticker']}")
     
     prefix = "🚨 **EMERGENCY ALERT** 🚨\n\n" if analysis['score'] == 10 else "📈 **KINETIX ANALYSIS**\n\n"
     
-    # Messaggio arricchito con Target e Dati Numerici
     message = (
         f"{prefix}"
         f"📊 **Asset:** ${analysis['ticker']}\n"
@@ -93,7 +93,7 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Tenta l'invio su X (Immagine + Testo) con fallback solo testo."""
+    """Tenta l'invio su X."""
     chart_exists = generate_5day_chart(analysis['ticker'], "chart_x.png")
     try:
         if chart_exists:
@@ -125,11 +125,15 @@ async def process_cycle():
         try:
             analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
+            
+            # Filtro di sicurezza aggiuntivo se l'AI rileva 'NONE' o ticker non valido
+            if analysis['ticker'] == 'NONE' or analysis['score'] < 2:
+                continue
+
         except Exception as e:
             print(f"Analisi AI fallita: {e}")
             continue
 
-        # Salva su Supabase includendo il nuovo campo target_zone
         db.save_news({
             "url_hash": url_hash,
             "ticker": analysis['ticker'],
@@ -137,14 +141,12 @@ async def process_cycle():
             "sentiment": analysis['sentiment'],
             "x_tweet": analysis['x_tweet'],
             "tg_analysis": analysis['tg_analysis'],
-            "target_zone": analysis.get('target_zone', 'N/A') # Aggiunto
+            "target_zone": analysis.get('target_zone', 'N/A')
         })
         
-        # 1. Distribuzione Telegram (Score >= 8)
         if analysis['score'] >= 8:
             await send_to_telegram(analysis)
             
-        # 2. Distribuzione X (Con controllo cooldown)
         last_x = db.get_last_x_post_time()
         if last_x.tzinfo is None:
             last_x = last_x.replace(tzinfo=timezone.utc)
@@ -155,15 +157,22 @@ async def process_cycle():
         if analysis['score'] == 10 or (analysis['score'] >= 7 and time_diff.total_seconds() > 3600):
             send_to_x(analysis)
 
-# --- LOOP DI ESECUZIONE ---
-if __name__ == "__main__":
-    print("Kinetix AI Automation Operational...")
+# MODIFICA 2: Gestione corretta dell'Event Loop per evitare 'RuntimeError: Event loop is closed'
+async def main_loop():
+    """Mantiene il loop attivo senza chiudere l'event loop di asyncio."""
+    print("🚀 Kinetix AI Automation Operational...")
     while True:
         try:
-            asyncio.run(process_cycle())
+            await process_cycle()
         except Exception as e:
-            print(f"Errore critico nel loop: {e}")
+            print(f"❌ Errore critico nel ciclo: {e}")
             
         sleep_time = get_dynamic_sleep_time()
-        print(f"Prossimo ciclo tra {sleep_time/60} minuti...")
-        time.sleep(sleep_time)
+        print(f"💤 Prossimo ciclo tra {sleep_time/60} minuti...")
+        await asyncio.sleep(sleep_time) # Pausa asincrona corretta
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main_loop())
+    except (KeyboardInterrupt, SystemExit):
+        print("🛑 Bot interrotto manualmente.")

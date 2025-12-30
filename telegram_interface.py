@@ -13,14 +13,45 @@ from database_manager import DatabaseManager
 db_manager = DatabaseManager()
 TOKEN = os.environ.get("TELEGRAM_TOKEN")
 
+# --- FUNZIONE DI RISOLUZIONE NOMI/TICKER ---
+def resolve_ticker(user_input):
+    """Converte un nome (Amazon, Silver) nel ticker corretto (AMZN, SI=F)."""
+    user_input = user_input.strip().upper()
+    
+    # 1. Mappatura manuale per Asset specifici e Commodity
+    manual_mapping = {
+        "SILVER": "SI=F",
+        "GOLD": "GC=F",
+        "OIL": "CL=F",
+        "GAS": "NG=F",
+        "PLATINUM": "PL=F",
+        "BITCOIN": "BTC-USD",
+        "ETHEREUM": "ETH-USD",
+        "NATURAL GAS": "NG=F",
+        "CRUDE OIL": "CL=F"
+    }
+    
+    if user_input in manual_mapping:
+        return manual_mapping[user_input]
+    
+    # 2. Ricerca intelligente tramite yfinance
+    try:
+        search = yf.Search(user_input, max_results=1)
+        if search.quotes:
+            return search.quotes[0]['symbol']
+    except Exception:
+        pass
+        
+    return user_input # Ritorna l'originale se la ricerca fallisce
+
 # --- COMANDO: /START ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_name = update.effective_user.first_name
     welcome_text = (
         f"Hi {user_name}! 👋 Welcome to **Kinetix AI**.\n\n"
         "**Available Commands:**\n"
-        "🔹 `/price [TICKER]` - Real-time institutional chart\n"
-        "🔹 `/add [TICKER]` - Follow a stock/crypto\n"
+        "🔹 `/price [NAME/TICKER]` - Real-time institutional chart\n"
+        "🔹 `/add [NAME/TICKER]` - Follow a stock/crypto\n"
         "🔹 `/remove [TICKER]` - Stop following\n"
         "🔹 `/list` - Your personal watchlist\n"
     )
@@ -29,15 +60,17 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # --- COMANDO: /PRICE (GRAFICO PREMIUM ZOOMATO) ---
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("❌ Specify a ticker. Example: `/price AAPL`", parse_mode='Markdown')
+        await update.message.reply_text("❌ Specify a name or ticker. Example: `/price Amazon`", parse_mode='Markdown')
         return
 
-    ticker_symbol = context.args[0].upper().replace("$", "")
+    # Risoluzione Nome -> Ticker
+    raw_input = " ".join(context.args)
+    ticker_symbol = resolve_ticker(raw_input)
+    
     await update.message.reply_chat_action("upload_photo")
 
     try:
         ticker = yf.Ticker(ticker_symbol)
-        # Scarichiamo i dati (5 giorni, intervallo 60m per pulizia)
         data = yf.download(ticker_symbol, period="5d", interval="60m")
         
         if data.empty:
@@ -47,24 +80,19 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         prices = data['Close'].values.flatten()
         dates = data.index
 
-        # --- LOGICA ZOOM DINAMICO (IDENTICA ALLE NEWS) ---
+        # --- LOGICA ZOOM DINAMICO ---
         p_min = prices.min()
         p_max = prices.max()
         p_range = p_max - p_min
         margin = p_range * 0.03 if p_range > 0 else p_min * 0.01
 
-        # Generazione Grafico Style Ultra-Clean
         fig, ax = plt.subplots(figsize=(10, 5), dpi=120)
         ax.set_facecolor('white')
         
-        # Linea Verde Trading
         ax.plot(dates, prices, color='#00C805', linewidth=2.5, antialiased=True)
         ax.fill_between(dates, prices, p_min - margin, color='#00C805', alpha=0.08)
-
-        # Zoom asse Y
         ax.set_ylim(p_min - margin, p_max + margin)
 
-        # Estetica Moderna
         for spine in ['top', 'right']:
             ax.spines[spine].set_visible(False)
         ax.spines['left'].set_color('#eeeeee')
@@ -80,7 +108,6 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         plt.savefig(chart_path, bbox_inches='tight', facecolor='white')
         plt.close()
 
-        # --- DATI E MESSAGGIO ---
         info = ticker.info
         current_price = prices[-1]
         price_24h_ago = prices[0]
@@ -107,31 +134,24 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await update.message.reply_text(f"⚠️ Market Data Error: {str(e)}")
 
-# --- COMANDO: /ADD (CON VALIDAZIONE REALE) ---
+# --- COMANDO: /ADD (CON VALIDAZIONE E RISOLUZIONE NOME) ---
 async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     if not context.args:
-        await update.message.reply_text("❌ Specify a ticker. Example: `/add AAPL`", parse_mode='Markdown')
+        await update.message.reply_text("❌ Specify a name or ticker. Example: `/add Bitcoin`", parse_mode='Markdown')
         return
     
-    ticker = context.args[0].upper().replace("$", "")
+    raw_input = " ".join(context.args)
+    ticker = resolve_ticker(raw_input)
+    
     await update.message.reply_chat_action("typing")
 
     try:
-        # Validazione
         check = yf.Ticker(ticker)
         data = check.history(period="1d")
         
-        if data.empty and "-" not in ticker:
-            crypto_ticker = f"{ticker}-USD"
-            check_crypto = yf.Ticker(crypto_ticker)
-            data_crypto = check_crypto.history(period="1d")
-            if not data_crypto.empty:
-                ticker = crypto_ticker
-                data = data_crypto
-
         if data.empty:
-            await update.message.reply_text(f"❌ Ticker **{ticker}** not found.", parse_mode='Markdown')
+            await update.message.reply_text(f"❌ Could not resolve **{raw_input}** into a valid ticker.", parse_mode='Markdown')
             return
 
         db_manager.supabase.table("user_watchlists").insert({"chat_id": chat_id, "ticker": ticker}).execute()
@@ -141,7 +161,7 @@ async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if "duplicate key" in str(e).lower():
             await update.message.reply_text(f"⚠️ **{ticker}** is already in your watchlist.")
         else:
-            await update.message.reply_text(f"⚠️ Error adding ticker: {ticker}")
+            await update.message.reply_text(f"⚠️ Error adding asset: {ticker}")
 
 # --- COMANDO: /LIST ---
 async def list_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -157,7 +177,10 @@ async def list_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     if not context.args: return
-    ticker = context.args[0].upper().replace("$", "")
+    
+    raw_input = " ".join(context.args)
+    ticker = resolve_ticker(raw_input)
+    
     db_manager.supabase.table("user_watchlists").delete().eq("chat_id", chat_id).eq("ticker", ticker).execute()
     await update.message.reply_text(f"🗑️ **{ticker}** removed from your watchlist.", parse_mode='Markdown')
 
