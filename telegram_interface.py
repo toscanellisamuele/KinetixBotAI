@@ -12,6 +12,7 @@ from database_manager import DatabaseManager
 db_manager = DatabaseManager()
 TOKEN = os.environ.get("TELEGRAM_TOKEN")
 
+# --- COMANDO: /START ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_name = update.effective_user.first_name
     welcome_text = (
@@ -24,6 +25,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     await update.message.reply_text(welcome_text, parse_mode='Markdown')
 
+# --- COMANDO: /PRICE ---
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("❌ Specify a ticker. Example: `/price AAPL`", parse_mode='Markdown')
@@ -42,7 +44,6 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         # --- FIX ERRORE 'y1' IS NOT 1-DIMENSIONAL ---
-        # Estraiamo la colonna 'Close' in modo che sia un array monodimensionale pulito
         prices = data['Close'].values.flatten()
         dates = data.index
 
@@ -94,16 +95,46 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await update.message.reply_text(f"⚠️ Error: {str(e)}")
 
+# --- COMANDO: /ADD (CON VALIDAZIONE) ---
 async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    if not context.args: return
+    if not context.args:
+        await update.message.reply_text("❌ Specify a ticker. Example: `/add AAPL`", parse_mode='Markdown')
+        return
+    
     ticker = context.args[0].upper().replace("$", "")
+    await update.message.reply_chat_action("typing")
+
     try:
+        # 1. Validazione reale con yfinance
+        check = yf.Ticker(ticker)
+        data = check.history(period="1d")
+        
+        # 2. Se non trova nulla, prova il formato Crypto (Ticker-USD)
+        if data.empty and "-" not in ticker:
+            crypto_ticker = f"{ticker}-USD"
+            check_crypto = yf.Ticker(crypto_ticker)
+            data_crypto = check_crypto.history(period="1d")
+            if not data_crypto.empty:
+                ticker = crypto_ticker
+                data = data_crypto
+
+        # 3. Se ancora vuoto, il ticker non esiste
+        if data.empty:
+            await update.message.reply_text(f"❌ Ticker **{ticker}** not found or invalid.", parse_mode='Markdown')
+            return
+
+        # 4. Inserimento nel Database
         db_manager.supabase.table("user_watchlists").insert({"chat_id": chat_id, "ticker": ticker}).execute()
         await update.message.reply_text(f"✅ **{ticker}** added to your watchlist!", parse_mode='Markdown')
-    except Exception:
-        await update.message.reply_text(f"⚠️ **Note:** {ticker} is already in your watchlist.", parse_mode='Markdown')
 
+    except Exception as e:
+        if "duplicate key" in str(e).lower():
+            await update.message.reply_text(f"⚠️ **{ticker}** is already in your watchlist.")
+        else:
+            await update.message.reply_text(f"⚠️ Error adding ticker: {ticker}")
+
+# --- COMANDO: /LIST ---
 async def list_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     res = db_manager.supabase.table("user_watchlists").select("ticker").eq("chat_id", chat_id).execute()
@@ -113,6 +144,7 @@ async def list_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = "📋 **Your Watchlist:**\n" + "\n".join([f"• {i['ticker']}" for i in res.data])
     await update.message.reply_text(msg, parse_mode='Markdown')
 
+# --- COMANDO: /REMOVE ---
 async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     if not context.args: return
