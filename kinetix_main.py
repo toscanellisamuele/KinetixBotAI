@@ -4,7 +4,7 @@ import hashlib
 import requests
 import tweepy
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from telegram import Bot
 from database_manager import DatabaseManager
 from ai_engine import AIEngine
@@ -23,7 +23,8 @@ tg_bot = Bot(token=TELEGRAM_TOKEN)
 # Inizializzazione X (Twitter) API
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
-api_x = tweepy.API(auth)
+api_x = tweepy.API(auth, wait_on_rate_limit=True)
+
 client_x = tweepy.Client(
     bearer_token=os.environ.get("X_BEARER_TOKEN"),
     consumer_key=os.environ.get("X_API_KEY"),
@@ -34,7 +35,7 @@ client_x = tweepy.Client(
 
 def get_dynamic_sleep_time():
     """Ottimizza le chiamate: 15m durante il mercato, 30m di notte."""
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     if 8 <= now.hour <= 22:
         return 900  # 15 minuti
     else:
@@ -60,35 +61,40 @@ async def send_to_telegram(analysis):
         print(f"Nessun iscritto per {analysis['ticker']}. Salto Telegram.")
         return
 
-    success = generate_5day_chart(analysis['ticker'])
-    if not success:
-        print(f"Impossibile generare grafico per {analysis['ticker']}")
-        return
-
+    # Genera il grafico (lo stile è quello configurato in chart_generator)
+    success = generate_5day_chart(analysis['ticker'], "chart.png")
+    
     prefix = "🚨 **EMERGENCY ALERT** 🚨\n\n" if analysis['score'] == 10 else "📈 **KINETIX ANALYSIS**\n\n"
-    # Nota: Assicurati che ai_engine restituisca 'tg_analysis'
     message = f"{prefix}{analysis.get('tg_analysis', 'No detailed analysis available.')}"
     
     for cid in chat_ids:
         try:
-            with open("chart.png", "rb") as photo:
-                await tg_bot.send_photo(chat_id=cid, photo=photo, caption=message, parse_mode='Markdown')
+            if success:
+                with open("chart.png", "rb") as photo:
+                    await tg_bot.send_photo(chat_id=cid, photo=photo, caption=message, parse_mode='Markdown')
+            else:
+                await tg_bot.send_message(chat_id=cid, text=message, parse_mode='Markdown')
         except Exception as e:
             print(f"Errore invio TG a {cid}: {e}")
     
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Posta analisi breve e grafico su X."""
-    generate_5day_chart(analysis['ticker'])
+    """Posta analisi breve e grafico su X con protezione errori."""
+    chart_exists = generate_5day_chart(analysis['ticker'], "chart.png")
     try:
-        media = api_x.media_upload("chart.png")
-        client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media.media_id])
+        if chart_exists:
+            media = api_x.media_upload("chart.png")
+            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media.media_id])
+        else:
+            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
+        
         db.update_x_limit()
         db.mark_as_posted(analysis['url_hash'], "x")
-        print(f"Postato {analysis['ticker']} su X.")
+        print(f"✅ Postato {analysis['ticker']} su X.")
     except Exception as e:
-        print(f"Errore invio X: {e}")
+        # Questo cattura il 401 e permette al bot di continuare su Telegram
+        print(f"⚠️ Errore invio X (Probabile problema API Key): {e}")
 
 async def process_cycle():
     """Logica principale: filtra, analizza e distribuisce."""
@@ -111,7 +117,7 @@ async def process_cycle():
             print(f"Analisi AI fallita: {e}")
             continue
 
-        # Salva su Supabase (corretto typo tg_analysis)
+        # Salva su Supabase
         db.save_news({
             "url_hash": url_hash,
             "ticker": analysis['ticker'],
@@ -121,13 +127,18 @@ async def process_cycle():
             "tg_analysis": analysis['tg_analysis']
         })
         
-        # Distribuzione Telegram (Score >= 8)
+        # 1. Distribuzione Telegram (Sempre prioritaria)
         if analysis['score'] >= 8:
             await send_to_telegram(analysis)
             
-        # Distribuzione X (Score >= 7 + 60m rule OR Score 10)
+        # 2. Distribuzione X (Con controllo cooldown)
         last_x = db.get_last_x_post_time()
-        time_diff = datetime.now(last_x.tzinfo) - last_x
+        # Assicuriamoci che last_x sia timezone-aware per il confronto
+        if last_x.tzinfo is None:
+            last_x = last_x.replace(tzinfo=timezone.utc)
+        
+        now = datetime.now(timezone.utc)
+        time_diff = now - last_x
         
         if analysis['score'] == 10 or (analysis['score'] >= 7 and time_diff.total_seconds() > 3600):
             send_to_x(analysis)
@@ -137,7 +148,6 @@ if __name__ == "__main__":
     print("Kinetix AI Automation Operational...")
     while True:
         try:
-            # Esegue il ciclo asincrono
             asyncio.run(process_cycle())
         except Exception as e:
             print(f"Errore critico nel loop: {e}")
