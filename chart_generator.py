@@ -20,9 +20,9 @@ def generate_5day_chart(ticker, output_path="chart.png"):
         
         # Determina il colore in base al trend
         # Usiamo .item() per essere sicuri di estrarre il valore numerico pulito
-        start_price = data['Close'].iloc[0]
-        end_price = data['Close'].iloc[-1]
-        color = '#00ff41' if end_price >= start_price else '#ff3333'
+        start_price = float(data['Close'].iloc[0].iloc[0] if isinstance(data['Close'].iloc[0], pd.Series) else data['Close'].iloc[0])
+        end_price = float(data['Close'].iloc[-1].iloc[0] if isinstance(data['Close'].iloc[-1], pd.Series) else data['Close'].iloc[-1])
+        color = '#00ff00' if end_price >= start_price else '#ff3333'
 
         plt.plot(data.index, data['Close'], color=color, linewidth=2)
         plt.fill_between(data.index, data['Close'], alpha=0.1, color=color)
