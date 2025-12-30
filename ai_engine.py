@@ -14,17 +14,24 @@ class AIEngine:
         STRICT RULES:
         1. Score: 1-10 based on market impact (7+ for X, 8+ for Telegram, 10 for emergency).
         2. Ticker: Extract the main stock or crypto ticker (e.g., AAPL, BTC-USD).
-        3. X_Tweet: Max 240 chars. Impactful, English, include $Ticker. 
-           Include: "Full analysis & charts on our Bot: https://t.me/KinetixAI_Bot"
-        4. TG_Analysis: PROFESSIONAL & DETAILED analysis in English. 
+        3. Target_Zone: Extract or estimate a numerical price level/target (e.g. "$155.00", "+5%", "Support at $2400").
+        4. X_Tweet: Max 240 chars. Include $Ticker and: "Analysis & charts on Bot: https://t.me/AiKinetixBot"
+        5. TG_Analysis: PROFESSIONAL, NUMERICAL & CONCISE (Max 300 chars).
            Structure: 
-           - 🔹 Analysis: (Why this matters)
-           - 📉 Impact: (Price target or direction)
-           - 💡 Insight: (Professional take)
-           Use Bold Markdown for key terms.
+           - 🔹 Analysis: (One sentence on why it matters)
+           - 🎯 Target: (The numerical target found)
+           - 💡 Insight: (One professional take)
+           Use Bold Markdown for key terms and numbers.
         
         Return ONLY JSON:
-        {"score": int, "ticker": "string", "x_tweet": "string", "tg_analysis": "string", "sentiment": "bullish/bearish/neutral"}
+        {
+            "score": int, 
+            "ticker": "string", 
+            "target_zone": "string",
+            "x_tweet": "string", 
+            "tg_analysis": "string", 
+            "sentiment": "bullish/bearish/neutral"
+        }
         """
         
         try:
@@ -39,11 +46,12 @@ class AIEngine:
             return json.loads(response.choices[0].message.content)
         except Exception as e:
             print(f"Error in AI Engine: {e}")
-            # Ritorna un oggetto di fallback per evitare crash nel main
+            # Fallback per evitare crash
             return {
                 "score": 1, 
                 "ticker": "N/A", 
+                "target_zone": "N/A",
                 "x_tweet": "", 
-                "tg_analysis": "", 
+                "tg_analysis": "Analysis unavailable.", 
                 "sentiment": "neutral"
             }
