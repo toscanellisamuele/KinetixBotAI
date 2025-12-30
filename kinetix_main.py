@@ -17,7 +17,6 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 # Inizializzazione DB e AI
 db = DatabaseManager()
 ai = AIEngine()
-# Bot asincrono per python-telegram-bot v20+
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
 # Inizializzazione X (Twitter) API - v1.1 per Media, v2 per Tweets
@@ -42,32 +41,39 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Recupera le ultime notizie finanziarie con query restrittiva."""
-    query = "(stock+market+OR+wall+street+OR+crypto+analysis+OR+earnings+report)"
+    """Recupera notizie con filtri di esclusione per sport e query mirata."""
+    # Escludiamo termini sportivi direttamente nella query API
+    exclude_terms = "-nfl -nba -nhl -soccer -football -playoffs -jets -broncos -lions -texans -penguins"
+    query = f"(stock+market+OR+wall+street+OR+crypto+analysis) {exclude_terms}"
+    
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
-        f"searchIn=title,description&"
+        f"searchIn=title&" # Cerchiamo solo nel titolo per ridurre il rumore
         f"language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
     )
     try:
         response = requests.get(url)
         if response.status_code == 200:
-            return response.json().get('articles', [])
-        print(f"Errore NewsAPI: {response.status_code}")
+            articles = response.json().get('articles', [])
+            # Blacklist locale per ulteriore filtraggio
+            forbidden = ['match', 'game', 'vs', 'scored', 'odds', 'coach']
+            valid_articles = [
+                a for a in articles 
+                if not any(word in a['title'].lower() for word in forbidden)
+            ]
+            return valid_articles
         return []
     except Exception as e:
-        print(f"Errore di rete news: {e}")
+        print(f"Errore rete news: {e}")
         return []
 
 async def send_to_telegram(analysis):
     """Invia analisi dettagliata e grafico ai sottoscrittori (Async)."""
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids:
-        print(f"ℹ️ Nessun iscritto per {analysis['ticker']}. Salto Telegram.")
         return
 
     success = generate_5day_chart(analysis['ticker'], "chart.png")
-    
     prefix = "🚨 **EMERGENCY ALERT** 🚨\n\n" if analysis['score'] == 10 else "📈 **KINETIX ANALYSIS**\n\n"
     
     message = (
@@ -87,13 +93,12 @@ async def send_to_telegram(analysis):
             else:
                 await tg_bot.send_message(chat_id=cid, text=message, parse_mode='Markdown')
         except Exception as e:
-            print(f"Errore invio TG a {cid}: {e}")
+            print(f"Errore TG: {e}")
     
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
     """Posta analisi su X usando lo stesso formato grafico di Telegram."""
-    print(f"🐦 Tentativo di post su X per {analysis['ticker']}...")
     chart_filename = f"chart_x_{analysis['ticker']}.png"
     chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     
@@ -103,44 +108,34 @@ def send_to_x(analysis):
             try:
                 media = api_x.media_upload(chart_filename)
                 media_id = media.media_id
-                print(f"📸 Grafico {analysis['ticker']} caricato su X.")
-            except Exception as e:
-                print(f"⚠️ Immagine non caricata su X (API v1.1 limit): {e}")
+            except Exception:
+                pass
 
         if media_id:
-            client_x.create_tweet(
-                text=analysis.get('x_tweet', 'Market Update'), 
-                media_ids=[media_id]
-            )
+            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media_id])
         else:
-            client_x.create_tweet(
-                text=analysis.get('x_tweet', 'Market Update')
-            )
+            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
             
         db.update_x_limit()
         db.mark_as_posted(analysis['url_hash'], "x")
-        print(f"✅ Tweet inviato con successo per {analysis['ticker']}!")
-
+        
         if os.path.exists(chart_filename):
             os.remove(chart_filename)
-
     except Exception as e:
-        print(f"❌ Errore critico X (v2): {e}")
+        print(f"Errore X: {e}")
 
 async def process_cycle():
-    """Logica principale: filtra, analizza e distribuisce."""
+    """Logica principale: usa HASH del TITOLO per bloccare i duplicati sportivi."""
     print(f"--- Ciclo avviato: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     articles = fetch_from_news_api()
     
     for article in articles:
-        # PULIZIA URL: Rimuove parametri per evitare hash diversi della stessa news
-        clean_url = article['url'].split('?')[0].split('#')[0]
-        url_hash = hashlib.md5(clean_url.encode()).hexdigest()
+        # Usiamo il titolo per l'hash perché gli URL degli articoli sportivi cambiano spesso
+        title_for_hash = article['title'].strip().lower()
+        url_hash = hashlib.md5(title_for_hash.encode()).hexdigest()
         
-        # DEBUG DUPLICATI
-        is_dup = db.is_news_processed(url_hash)
-        if is_dup:
-            print(f"⏩ Salto duplicato: {article['title'][:40]}... (Hash: {url_hash})")
+        if db.is_news_processed(url_hash):
+            print(f"⏩ Salto duplicato (Titolo): {article['title'][:40]}...")
             continue
             
         print(f"🔍 Elaborazione Nuova: {article['title'][:50]}...")
@@ -150,14 +145,16 @@ async def process_cycle():
             analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
             
+            # Filtro AI: se l'asset non è finanziario o lo score è minimo, scarta
             if analysis['ticker'] == 'NONE' or analysis['score'] < 2:
+                # Salviamo comunque l'hash per non ri-analizzarlo inutilmente
+                db.save_news({"url_hash": url_hash, "ticker": "NONE", "score": 1, "sentiment": "neutral"})
                 continue
 
         except Exception as e:
             print(f"Analisi AI fallita: {e}")
             continue
 
-        # SALVATAGGIO SU DATABASE (Fondamentale per il blocco duplicati)
         db.save_news({
             "url_hash": url_hash,
             "ticker": analysis['ticker'],
@@ -175,27 +172,20 @@ async def process_cycle():
         if last_x.tzinfo is None:
             last_x = last_x.replace(tzinfo=timezone.utc)
         
-        now = datetime.now(timezone.utc)
-        time_diff = now - last_x
-        
-        if analysis['score'] == 10 or (analysis['score'] >= 7 and time_diff.total_seconds() > 3600):
+        if analysis['score'] == 10 or (analysis['score'] >= 7 and (datetime.now(timezone.utc) - last_x).total_seconds() > 3600):
             send_to_x(analysis)
 
 async def main_loop():
-    """Mantiene il loop attivo senza chiudere l'event loop di asyncio."""
     print("🚀 Kinetix AI Automation Operational...")
     while True:
         try:
             await process_cycle()
         except Exception as e:
-            print(f"❌ Errore critico nel ciclo: {e}")
-            
-        sleep_time = get_dynamic_sleep_time()
-        print(f"💤 Prossimo ciclo tra {sleep_time/60} minuti...")
-        await asyncio.sleep(sleep_time) 
+            print(f"❌ Errore critico: {e}")
+        await asyncio.sleep(get_dynamic_sleep_time())
 
 if __name__ == "__main__":
     try:
         asyncio.run(main_loop())
     except (KeyboardInterrupt, SystemExit):
-        print("🛑 Bot interrotto manualmente.")
+        print("🛑 Bot interrotto.")
