@@ -3,22 +3,24 @@ import time
 import hashlib
 import requests
 import tweepy
+import asyncio
 from datetime import datetime, timedelta
 from telegram import Bot
 from database_manager import DatabaseManager
 from ai_engine import AIEngine
 from chart_generator import generate_5day_chart
 
-# --- CONFIGURATION ---
+# --- CONFIGURAZIONE ---
 NEWS_API_KEY = os.environ.get("NEWS_API_KEY")
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 
-# Initialize DB and AI
+# Inizializzazione DB e AI
 db = DatabaseManager()
 ai = AIEngine()
+# Bot asincrono per python-telegram-bot v20+
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
-# Initialize X (Twitter) API
+# Inizializzazione X (Twitter) API
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
 api_x = tweepy.API(auth)
@@ -31,119 +33,115 @@ client_x = tweepy.Client(
 )
 
 def get_dynamic_sleep_time():
-    """Optimizes API calls: 15m during market hours, 30m at night."""
+    """Ottimizza le chiamate: 15m durante il mercato, 30m di notte."""
     now = datetime.utcnow()
-    # Market active hours (approx. 08:00 - 22:00 UTC)
     if 8 <= now.hour <= 22:
-        return 900  # 15 minutes
+        return 900  # 15 minuti
     else:
-        return 1800 # 30 minutes
+        return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Fetches latest financial news from NewsAPI.org."""
+    """Recupera le ultime notizie finanziarie."""
     url = f"https://newsapi.org/v2/everything?q=finance+OR+stock+OR+crypto&language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
     try:
         response = requests.get(url)
         if response.status_code == 200:
             return response.json().get('articles', [])
-        print(f"NewsAPI Error: {response.status_code}")
+        print(f"Errore NewsAPI: {response.status_code}")
         return []
     except Exception as e:
-        print(f"Network error fetching news: {e}")
+        print(f"Errore di rete news: {e}")
         return []
 
-def send_to_telegram(analysis):
-    """Sends detailed analysis and 5-day chart to subscribers."""
+async def send_to_telegram(analysis):
+    """Invia analisi dettagliata e grafico ai sottoscrittori (Async)."""
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids:
-        print(f"No subscribers for {analysis['ticker']}. Skipping TG.")
+        print(f"Nessun iscritto per {analysis['ticker']}. Salto Telegram.")
         return
 
     success = generate_5day_chart(analysis['ticker'])
     if not success:
-        print(f"Failed to generate chart for {analysis['ticker']}")
+        print(f"Impossibile generare grafico per {analysis['ticker']}")
         return
 
-    prefix = "🚨 EMERGENCY ALERT 🚨\n\n" if analysis['score'] == 10 else "📈 KINETIX ANALYSIS\n\n"
-    message = f"{prefix}{analysis['tg_analysis']}"
+    prefix = "🚨 **EMERGENCY ALERT** 🚨\n\n" if analysis['score'] == 10 else "📈 **KINETIX ANALYSIS**\n\n"
+    # Nota: Assicurati che ai_engine restituisca 'tg_analysis'
+    message = f"{prefix}{analysis.get('tg_analysis', 'No detailed analysis available.')}"
     
     for cid in chat_ids:
         try:
             with open("chart.png", "rb") as photo:
-                tg_bot.send_photo(chat_id=cid, photo=photo, caption=message)
+                await tg_bot.send_photo(chat_id=cid, photo=photo, caption=message, parse_mode='Markdown')
         except Exception as e:
-            print(f"Error sending to TG chat {cid}: {e}")
+            print(f"Errore invio TG a {cid}: {e}")
     
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Posts curated short analysis and 5-day chart to X."""
+    """Posta analisi breve e grafico su X."""
     generate_5day_chart(analysis['ticker'])
     try:
-        # Step 1: Upload media
         media = api_x.media_upload("chart.png")
-        # Step 2: Post Tweet
-        client_x.create_tweet(text=analysis['x_tweet'], media_ids=[media.media_id])
+        client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media.media_id])
         db.update_x_limit()
         db.mark_as_posted(analysis['url_hash'], "x")
-        print(f"Successfully posted {analysis['ticker']} on X.")
+        print(f"Postato {analysis['ticker']} su X.")
     except Exception as e:
-        print(f"Error posting to X: {e}")
+        print(f"Errore invio X: {e}")
 
-def process_cycle():
-    """Main logic for filtering, analyzing and distributing news."""
-    print(f"--- Cycle Started: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
+async def process_cycle():
+    """Logica principale: filtra, analizza e distribuisce."""
+    print(f"--- Ciclo avviato: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     articles = fetch_from_news_api()
     
     for article in articles:
-        # Create unique ID for the news
         url_hash = hashlib.md5(article['url'].encode()).hexdigest()
         
         if db.is_news_processed(url_hash):
             continue
             
-        print(f"Processing new article: {article['title'][:50]}...")
+        print(f"Elaborazione: {article['title'][:50]}...")
         
-        # Analyze with OpenAI
         full_text = f"{article['title']}. {article['description']}"
         try:
             analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
         except Exception as e:
-            print(f"AI Analysis failed: {e}")
+            print(f"Analisi AI fallita: {e}")
             continue
 
-        # Save to Supabase
+        # Salva su Supabase (corretto typo tg_analysis)
         db.save_news({
             "url_hash": url_hash,
             "ticker": analysis['ticker'],
             "score": analysis['score'],
             "sentiment": analysis['sentiment'],
             "x_tweet": analysis['x_tweet'],
-            "tg_analys": analysis['tg_analysis']
+            "tg_analysis": analysis['tg_analysis']
         })
         
-        # Handle Telegram Distribution (Score >= 8)
+        # Distribuzione Telegram (Score >= 8)
         if analysis['score'] >= 8:
-            send_to_telegram(analysis)
+            await send_to_telegram(analysis)
             
-        # Handle X Distribution (Score >= 7 + 60m rule OR Score 10)
+        # Distribuzione X (Score >= 7 + 60m rule OR Score 10)
         last_x = db.get_last_x_post_time()
-        # Ensure timezone-aware comparison
         time_diff = datetime.now(last_x.tzinfo) - last_x
         
         if analysis['score'] == 10 or (analysis['score'] >= 7 and time_diff.total_seconds() > 3600):
             send_to_x(analysis)
 
-# --- EXECUTION LOOP ---
+# --- LOOP DI ESECUZIONE ---
 if __name__ == "__main__":
-    print("Kinetix AI Automation Started...")
+    print("Kinetix AI Automation Operational...")
     while True:
         try:
-            process_cycle()
+            # Esegue il ciclo asincrono
+            asyncio.run(process_cycle())
         except Exception as e:
-            print(f"Critical error in main loop: {e}")
+            print(f"Errore critico nel loop: {e}")
             
         sleep_time = get_dynamic_sleep_time()
-        print(f"Waiting {sleep_time/60} minutes for next cycle...")
+        print(f"Prossimo ciclo tra {sleep_time/60} minuti...")
         time.sleep(sleep_time)
