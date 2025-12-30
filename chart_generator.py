@@ -1,30 +1,41 @@
+import yfinance as yf
+import matplotlib.pyplot as plt
+import matplotlib
+matplotlib.use('Agg')
+
 def generate_5day_chart(ticker, output_path="chart.png"):
     try:
-        data = yf.download(ticker, period="5d", interval="30m")
-        if data.empty: return False
+        # Usiamo un intervallo più stretto per vedere meglio i movimenti
+        data = yf.download(ticker, period="5d", interval="60m")
+        if data.empty:
+            return False
 
         prices = data['Close'].values.flatten()
-        
-        # --- CALCOLO RANGE DINAMICO (ZOOM) ---
+        dates = data.index
+
+        # --- LO ZOOM CHE VOLEVI ---
         p_min = prices.min()
         p_max = prices.max()
-        margin = (p_max - p_min) * 0.05 # 5% di margine sopra e sotto
+        # Calcoliamo un margine del 2% invece del 5% per essere ancora più "vicini"
+        margin = (p_max - p_min) * 0.02 
         
-        plt.figure(figsize=(10, 6))
-        plt.style.use('default') # Sfondo bianco
+        plt.figure(figsize=(12, 6), dpi=100)
+        plt.style.use('default')
         
-        line_color = '#2ecc71' # Verde chiaro
-        plt.plot(data.index, prices, color=line_color, linewidth=2.5)
-        plt.fill_between(data.index, prices, color=line_color, alpha=0.1)
+        # Linea e area sottostante
+        plt.plot(dates, prices, color='#00ff41', linewidth=2, label="Price") # Verde Matrix/Trading
+        plt.fill_between(dates, prices, color='#00ff41', alpha=0.05)
         
-        # --- APPLICAZIONE ZOOM ---
-        plt.ylim(p_min - margin, p_max + margin) # Non parte da zero!
+        # --- APPLICAZIONE LIMITI ASSE Y (NO ZERO) ---
+        plt.ylim(p_min - margin, p_max + margin)
         
-        plt.grid(True, linestyle='--', alpha=0.3)
-        plt.title(f"{ticker} - 5 Day Trend", fontsize=12, fontweight='bold')
+        # Estetica
+        plt.grid(True, which='both', linestyle='--', alpha=0.2, color='gray')
+        plt.title(f"{ticker} - Real-Time 5-Day Trend", color='black', fontsize=14, fontweight='bold')
+        plt.gca().set_facecolor('white')
         
-        # Pulizia date sull'asse X per non sovrapporle
-        plt.gcf().autofmt_xdate() 
+        # Formattazione date
+        plt.gcf().autofmt_xdate()
         
         plt.savefig(output_path, bbox_inches='tight', facecolor='white')
         plt.close()

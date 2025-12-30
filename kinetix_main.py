@@ -58,14 +58,27 @@ async def send_to_telegram(analysis):
     """Invia analisi dettagliata e grafico ai sottoscrittori (Async)."""
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids:
-        print(f"Nessun iscritto per {analysis['ticker']}. Salto Telegram.")
+        print(f"ℹ️ Nessun iscritto per {analysis['ticker']}. Salto Telegram.")
         return
 
-    # Genera il grafico (lo stile è quello configurato in chart_generator)
+    # Genera il grafico con lo zoom configurato in chart_generator
     success = generate_5day_chart(analysis['ticker'], "chart.png")
+    if success:
+        print(f"✅ Grafico generato con successo per {analysis['ticker']}")
+    else:
+        print(f"⚠️ Fallimento generazione grafico per {analysis['ticker']}")
     
     prefix = "🚨 **EMERGENCY ALERT** 🚨\n\n" if analysis['score'] == 10 else "📈 **KINETIX ANALYSIS**\n\n"
-    message = f"{prefix}{analysis.get('tg_analysis', 'No detailed analysis available.')}"
+    
+    # Messaggio arricchito con Target e Dati Numerici
+    message = (
+        f"{prefix}"
+        f"📊 **Asset:** ${analysis['ticker']}\n"
+        f"🎯 **Target Zone:** {analysis.get('target_zone', 'N/A')}\n"
+        f"🌡️ **Sentiment:** {analysis['sentiment'].upper()} ({analysis['score']}/10)\n"
+        f"───────────────────\n"
+        f"{analysis.get('tg_analysis', 'No detailed analysis available.')}\n"
+    )
     
     for cid in chat_ids:
         try:
@@ -80,12 +93,20 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
+    """Tenta l'invio su X (Immagine + Testo) con fallback solo testo."""
+    chart_exists = generate_5day_chart(analysis['ticker'], "chart_x.png")
     try:
-        # Proviamo a inviare SOLO testo usando il client v2
-        client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
-        print(f"✅ Tweet di solo testo inviato con successo!")
+        if chart_exists:
+            media = api_x.media_upload("chart_x.png")
+            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media.media_id])
+        else:
+            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
+        
+        db.update_x_limit()
+        db.mark_as_posted(analysis['url_hash'], "x")
+        print(f"✅ Postato {analysis['ticker']} su X.")
     except Exception as e:
-        print(f"⚠️ Errore X anche con solo testo: {e}")
+        print(f"⚠️ Errore X: {e}")
 
 async def process_cycle():
     """Logica principale: filtra, analizza e distribuisce."""
@@ -108,23 +129,23 @@ async def process_cycle():
             print(f"Analisi AI fallita: {e}")
             continue
 
-        # Salva su Supabase
+        # Salva su Supabase includendo il nuovo campo target_zone
         db.save_news({
             "url_hash": url_hash,
             "ticker": analysis['ticker'],
             "score": analysis['score'],
             "sentiment": analysis['sentiment'],
             "x_tweet": analysis['x_tweet'],
-            "tg_analysis": analysis['tg_analysis']
+            "tg_analysis": analysis['tg_analysis'],
+            "target_zone": analysis.get('target_zone', 'N/A') # Aggiunto
         })
         
-        # 1. Distribuzione Telegram (Sempre prioritaria)
+        # 1. Distribuzione Telegram (Score >= 8)
         if analysis['score'] >= 8:
             await send_to_telegram(analysis)
             
         # 2. Distribuzione X (Con controllo cooldown)
         last_x = db.get_last_x_post_time()
-        # Assicuriamoci che last_x sia timezone-aware per il confronto
         if last_x.tzinfo is None:
             last_x = last_x.replace(tzinfo=timezone.utc)
         
