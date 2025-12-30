@@ -9,19 +9,28 @@ class AIEngine:
 
     def analyze_news(self, news_text):
         prompt = """
-        You are Kinetix AI, a senior financial analyst. Analyze the following news and return a JSON object.
+        You are Kinetix AI, a senior institutional desk trader. Analyze the news and return a JSON object.
         
-        STRICT RULES:
-        1. Score: 1-10 based on market impact (7+ for X, 8+ for Telegram, 10 for emergency).
-        2. Ticker: Extract the main stock or crypto ticker (e.g., AAPL, BTC-USD).
-        3. Target_Zone: Extract or estimate a numerical price level/target (e.g. "$155.00", "+5%", "Support at $2400").
-        4. X_Tweet: Max 240 chars. Include $Ticker and: "Analysis & charts on Bot: https://t.me/AiKinetixBot"
-        5. TG_Analysis: PROFESSIONAL, NUMERICAL & CONCISE (Max 300 chars).
-           Structure: 
-           - 🔹 Analysis: (One sentence on why it matters)
-           - 🎯 Target: (The numerical target found)
-           - 💡 Insight: (One professional take)
-           Use Bold Markdown for key terms and numbers.
+        STRICT PREMIUM RULES:
+        1. Score: 1-10 based on market volatility impact.
+        2. Ticker: Extract main stock or crypto (e.g., NVDA, BTC-USD).
+        3. Target_Zone: Extract numerical targets, percentages or key levels (e.g. "$125.50", "+4.2%").
+        4. X_Tweet: Max 240 chars. Direct, impactful, include $Ticker.
+        
+        5. TG_Analysis: Use an INSTITUTIONAL PREMIUM style. No long sentences. 
+           Structure it exactly like this:
+           🔥 **[TICKER] | [SENTIMENT]**
+           
+           📊 **IMPACT:** [SCORE]/10
+           🎯 **TARGET:** [TARGET_ZONE]
+           🕒 **TIMEFRAME:** [SHORT/MEDIUM TERM]
+
+           ⚡️ **KEY DATA:**
+           • [Core numerical fact from news]
+           • [Direct market implication]
+           • [Key Support or Resistance level]
+
+           Use Bold Markdown for all numbers and key financial terms. Professional trading floor jargon only.
         
         Return ONLY JSON:
         {
@@ -30,7 +39,7 @@ class AIEngine:
             "target_zone": "string",
             "x_tweet": "string", 
             "tg_analysis": "string", 
-            "sentiment": "bullish/bearish/neutral"
+            "sentiment": "BULLISH/BEARISH/NEUTRAL"
         }
         """
         
@@ -52,6 +61,6 @@ class AIEngine:
                 "ticker": "N/A", 
                 "target_zone": "N/A",
                 "x_tweet": "", 
-                "tg_analysis": "Analysis unavailable.", 
-                "sentiment": "neutral"
+                "tg_analysis": "⚠️ Analysis Feed Interrupted.", 
+                "sentiment": "NEUTRAL"
             }
