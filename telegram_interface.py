@@ -1,6 +1,6 @@
 import os
 import matplotlib
-matplotlib.use('Agg') # Necessario per far girare matplotlib su server senza monitor
+matplotlib.use('Agg') 
 import matplotlib.pyplot as plt
 import yfinance as yf
 import pandas as pd
@@ -28,7 +28,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # --- COMANDO: /PRICE ---
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("❌ Specify a ticker. Example: `/price AAPL` o `/price BTC-USD`", parse_mode='Markdown')
+        await update.message.reply_text("❌ Specify a ticker. Example: `/price AAPL`", parse_mode='Markdown')
         return
 
     ticker_symbol = context.args[0].upper().replace("$", "")
@@ -36,41 +36,39 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         ticker = yf.Ticker(ticker_symbol)
-        # Dati intraday (1 giorno) con intervallo di 2 minuti per una linea fluida
-        hist_daily = ticker.history(period="1d", interval="2m")
-        # Dati storici (2 giorni) per il calcolo del confronto a 24 ore
-        hist_prev = ticker.history(period="2d")
+        # Scarichiamo 5 giorni per replicare lo stile dell'immagine richiesta
+        data = yf.download(ticker_symbol, period="5d", interval="30m")
         
-        if hist_daily.empty:
+        if data.empty:
             await update.message.reply_text(f"❌ No data found for **{ticker_symbol}**.", parse_mode='Markdown')
             return
 
         info = ticker.info
-        current_price = hist_daily['Close'].iloc[-1]
-        price_24h_ago = hist_prev['Close'].iloc[0] if len(hist_prev) > 1 else current_price
+        current_price = data['Close'].iloc[-1]
+        price_24h_ago = data['Close'].iloc[0] # Riferimento inizio periodo
         
-        # --- GENERAZIONE GRAFICO GIORNALIERO ---
-        plt.style.use('dark_background')
-        fig, ax = plt.subplots(figsize=(10, 5))
+        # --- GENERAZIONE GRAFICO STILE RICHIESTO (WHITE BACKGROUND) ---
+        plt.figure(figsize=(10, 6))
+        plt.style.use('default') # Torna allo stile standard bianco
         
-        # Colore dinamico in base al trend giornaliero
-        color = '#00ff41' if current_price >= price_24h_ago else '#ff3333'
+        # Colore verde chiaro come nell'immagine
+        line_color = '#2ecc71' 
         
-        # Plot della linea del prezzo
-        ax.plot(hist_daily.index, hist_daily['Close'], color=color, linewidth=2, antialiased=True)
-        # Area sfumata sotto la linea
-        ax.fill_between(hist_daily.index, hist_daily['Close'], alpha=0.1, color=color)
-        # Linea tratteggiata di riferimento (prezzo 24h fa)
-        ax.axhline(y=price_24h_ago, color='white', linestyle='--', alpha=0.3, linewidth=1)
-
-        plt.title(f"{ticker_symbol} - Intraday Performance", color='white', fontsize=12, pad=10)
-        plt.axis('off') 
+        plt.plot(data.index, data['Close'], color=line_color, linewidth=2)
+        plt.fill_between(data.index, data['Close'], color=line_color, alpha=0.1)
         
-        chart_path = "daily_chart.png"
-        plt.savefig(chart_path, bbox_inches='tight', facecolor='black')
+        plt.title(f"{info.get('longName', ticker_symbol)} - 5 Day Performance", fontsize=14, pad=15)
+        plt.grid(True, linestyle='--', alpha=0.5)
+        
+        # Formattazione assi per renderli leggibili (come nell'immagine)
+        plt.xticks(fontsize=8)
+        plt.yticks(fontsize=8)
+        
+        chart_path = "performance_chart.png"
+        plt.savefig(chart_path, bbox_inches='tight', facecolor='white')
         plt.close()
 
-        # --- MESSAGGIO FORMATTATO ---
+        # --- MESSAGGIO FORMATTATO (NON TOCCATO COME RICHIESTO) ---
         name = info.get('longName', ticker_symbol)
         currency = info.get('currency', 'USD')
         volume_formatted = f"{info.get('regularMarketVolume', 0):,}".replace(",", ".")
@@ -98,60 +96,37 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # --- COMANDO: /ADD ---
 async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    if not context.args:
-        await update.message.reply_text("❌ Usage: `/add BTC`", parse_mode='Markdown')
-        return
-        
+    if not context.args: return
     ticker = context.args[0].upper().replace("$", "")
-    
     try:
-        # Inserimento nel DB (user_watchlists plurale)
-        db_manager.supabase.table("user_watchlists").insert({
-            "chat_id": chat_id, 
-            "ticker": ticker
-        }).execute()
-        
+        db_manager.supabase.table("user_watchlists").insert({"chat_id": chat_id, "ticker": ticker}).execute()
         await update.message.reply_text(f"✅ **{ticker}** added to your watchlist!", parse_mode='Markdown')
-        
     except Exception:
-        # Se il vincolo UNIQUE di Supabase blocca l'inserimento
-        await update.message.reply_text(
-            f"⚠️ **Note:** {ticker} is already in your watchlist.", 
-            parse_mode='Markdown'
-        )
+        await update.message.reply_text(f"⚠️ **Note:** {ticker} is already in your watchlist.", parse_mode='Markdown')
 
 # --- COMANDO: /LIST ---
 async def list_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     res = db_manager.supabase.table("user_watchlists").select("ticker").eq("chat_id", chat_id).execute()
-    
     if not res.data:
         await update.message.reply_text("📋 Your watchlist is empty.")
         return
-        
     msg = "📋 **Your Watchlist:**\n" + "\n".join([f"• {i['ticker']}" for i in res.data])
     await update.message.reply_text(msg, parse_mode='Markdown')
 
 # --- COMANDO: /REMOVE ---
 async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    if not context.args:
-        await update.message.reply_text("❌ Usage: `/remove BTC`", parse_mode='Markdown')
-        return
-        
+    if not context.args: return
     ticker = context.args[0].upper().replace("$", "")
     db_manager.supabase.table("user_watchlists").delete().eq("chat_id", chat_id).eq("ticker", ticker).execute()
     await update.message.reply_text(f"🗑️ **{ticker}** removed from your watchlist.", parse_mode='Markdown')
 
-# --- AVVIO APPLICAZIONE ---
 if __name__ == '__main__':
     application = ApplicationBuilder().token(TOKEN).build()
-    
     application.add_handler(CommandHandler('start', start))
     application.add_handler(CommandHandler('price', price))
     application.add_handler(CommandHandler('add', add))
     application.add_handler(CommandHandler('remove', remove))
     application.add_handler(CommandHandler('list', list_watchlist))
-    
-    print("Kinetix Telegram Interface is running...")
     application.run_polling(drop_pending_updates=True)
