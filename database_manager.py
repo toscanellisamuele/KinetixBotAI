@@ -13,7 +13,7 @@ class DatabaseManager:
     def is_news_processed(self, url_hash: str):
         """Controlla se la notizia è già stata analizzata."""
         try:
-            res = self.supabase.table("processed_News").select("url_hash").eq("url_hash", url_hash).execute()
+            res = self.supabase.table("processed_news").select("url_hash").eq("url_hash", url_hash).execute()
             return len(res.data) > 0
         except Exception as e:
             print(f"DB Error (is_news_processed): {e}")
@@ -47,7 +47,7 @@ class DatabaseManager:
     def save_news(self, data):
         """Salva la notizia analizzata su Supabase."""
         try:
-            return self.supabase.table("processed_News").insert(data).execute()
+            return self.supabase.table("processed_news").insert(data).execute()
         except Exception as e:
             print(f"DB Error (save_news): {e}")
 
@@ -65,6 +65,6 @@ class DatabaseManager:
         """Segna la notizia come postata."""
         column = "posted_on_x" if platform == "x" else "posted_on_tg"
         try:
-            self.supabase.table("processed_News").update({column: True}).eq("url_hash", url_hash).execute()
+            self.supabase.table("processed_news").update({column: True}).eq("url_hash", url_hash).execute()
         except Exception as e:
             print(f"DB Error (mark_as_posted): {e}")
