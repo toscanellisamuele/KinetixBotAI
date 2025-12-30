@@ -93,20 +93,41 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Tenta l'invio su X."""
+    """Posta analisi su X usando API v2 per il testo e v1.1 per i media."""
+    print(f"🐦 Tentativo di post su X per {analysis['ticker']}...")
+    
+    # Generiamo il grafico specifico per X
     chart_exists = generate_5day_chart(analysis['ticker'], "chart_x.png")
+    
     try:
+        media_id = None
+        # Tentativo di caricamento immagine (usa API v1.1 via tweepy.API)
         if chart_exists:
-            media = api_x.media_upload("chart_x.png")
-            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media.media_id])
+            try:
+                media = api_x.media_upload("chart_x.png")
+                media_id = media.media_id
+                print("📸 Immagine caricata correttamente su X.")
+            except Exception as e:
+                print(f"⚠️ Immagine non caricata su X (API v1.1 limit): {e}")
+
+        # Invio del Tweet (usa API v2 via tweepy.Client)
+        # Se media_id è presente lo aggiunge, altrimenti manda solo testo
+        if media_id:
+            client_x.create_tweet(
+                text=analysis.get('x_tweet', 'Market Update'), 
+                media_ids=[media_id]
+            )
         else:
-            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
-        
+            client_x.create_tweet(
+                text=analysis.get('x_tweet', 'Market Update')
+            )
+            
         db.update_x_limit()
         db.mark_as_posted(analysis['url_hash'], "x")
-        print(f"✅ Postato {analysis['ticker']} su X.")
+        print(f"✅ Tweet inviato con successo per {analysis['ticker']}!")
+
     except Exception as e:
-        print(f"⚠️ Errore X: {e}")
+        print(f"❌ Errore critico X (v2): {e}")
 
 async def process_cycle():
     """Logica principale: filtra, analizza e distribuisce."""
