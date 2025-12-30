@@ -80,21 +80,12 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Posta analisi breve e grafico su X con protezione errori."""
-    chart_exists = generate_5day_chart(analysis['ticker'], "chart.png")
     try:
-        if chart_exists:
-            media = api_x.media_upload("chart.png")
-            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media.media_id])
-        else:
-            client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
-        
-        db.update_x_limit()
-        db.mark_as_posted(analysis['url_hash'], "x")
-        print(f"✅ Postato {analysis['ticker']} su X.")
+        # Proviamo a inviare SOLO testo usando il client v2
+        client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'))
+        print(f"✅ Tweet di solo testo inviato con successo!")
     except Exception as e:
-        # Questo cattura il 401 e permette al bot di continuare su Telegram
-        print(f"⚠️ Errore invio X (Probabile problema API Key): {e}")
+        print(f"⚠️ Errore X anche con solo testo: {e}")
 
 async def process_cycle():
     """Logica principale: filtra, analizza e distribuisce."""
