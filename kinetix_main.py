@@ -14,11 +14,12 @@ from chart_generator import generate_5day_chart
 NEWS_API_KEY = os.environ.get("NEWS_API_KEY")
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 
+# Inizializzazione DB e AI
 db = DatabaseManager()
 ai = AIEngine()
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
-# Inizializzazione X (Twitter)
+# Inizializzazione X (Twitter) API
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
 api_x = tweepy.API(auth, wait_on_rate_limit=True)
@@ -32,6 +33,7 @@ client_x = tweepy.Client(
 )
 
 def get_dynamic_sleep_time():
+    """Ottimizza le chiamate: 15m durante il mercato, 30m di notte."""
     now = datetime.now(timezone.utc)
     if 8 <= now.hour <= 22:
         return 900  # 15 minuti
@@ -39,14 +41,10 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """VERSIONE UNLOCKED: Cerca ovunque nelle ultime 24 ore."""
-    # Query più semplice per catturare ogni movimento di mercato
+    """Recupera news con query ampia e ricerca globale nelle ultime 24h."""
     query = "stock market OR wall street OR crypto analysis OR btc OR earnings"
-    
-    # Finestra di 24 ore: garantisce che ci sia sempre materiale da analizzare
     from_time = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%S')
     
-    # RIMOSSO searchIn=title: cerchiamo in tutto l'articolo (titolo + descrizione + corpo)
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
@@ -55,14 +53,17 @@ def fetch_from_news_api():
     try:
         response = requests.get(url)
         if response.status_code == 200:
-            return response.json().get('articles', [])
-        print(f"⚠️ NewsAPI Error: {response.status_code}")
+            articles = response.json().get('articles', [])
+            print(f"📡 API CALL: Ricevuti {len(articles)} articoli da NewsAPI.")
+            return articles
+        print(f"❌ ERRORE API ({response.status_code}): {response.text}")
         return []
     except Exception as e:
-        print(f"❌ Errore rete: {e}")
+        print(f"❌ ERRORE RETE NEWS: {e}")
         return []
 
 async def send_to_telegram(analysis):
+    """Invia analisi dettagliata e grafico ai sottoscrittori."""
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids: return
 
@@ -85,10 +86,11 @@ async def send_to_telegram(analysis):
             else:
                 await tg_bot.send_message(chat_id=cid, text=message, parse_mode='Markdown')
         except Exception as e:
-            print(f"Errore TG: {e}")
+            print(f"Errore TG per {cid}: {e}")
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
+    """Posta analisi su X."""
     chart_filename = f"chart_x_{analysis['ticker']}.png"
     chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     try:
@@ -97,7 +99,8 @@ def send_to_x(analysis):
             try:
                 media = api_x.media_upload(chart_filename)
                 media_id = media.media_id
-            except: pass
+            except Exception as e:
+                print(f"⚠️ Media upload X fallito: {e}")
 
         if media_id:
             client_x.create_tweet(text=analysis.get('x_tweet', 'Market Update'), media_ids=[media_id])
@@ -108,14 +111,17 @@ def send_to_x(analysis):
         db.mark_as_posted(analysis['url_hash'], "x")
         if os.path.exists(chart_filename): os.remove(chart_filename)
     except Exception as e:
-        print(f"Errore X: {e}")
+        print(f"❌ Errore critico X: {e}")
 
 async def process_cycle():
-    """Logica con memoria degli scarti e filtraggio AI intelligente."""
+    """Ciclo con log obbligatori e salvataggio garantito su Supabase."""
     print(f"--- Ciclo avviato: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     articles = fetch_from_news_api()
-    print(f"📥 Ricevute {len(articles)} notizie potenziali.")
     
+    if not articles:
+        print("ℹ️ Nessun articolo nel feed NewsAPI.")
+        return
+
     for article in articles:
         title_for_hash = article['title'].strip().lower()
         url_hash = hashlib.md5(title_for_hash.encode()).hexdigest()
@@ -123,24 +129,30 @@ async def process_cycle():
         if db.is_news_processed(url_hash):
             continue
             
+        print(f"🔍 Analisi AI per: {article['title'][:60]}...")
+        
         try:
             full_text = f"{article['title']}. {article['description']}"
             analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
             
-            # Se l'AI boccia la news (non finanziaria o irrilevante), salviamo l'hash e passiamo oltre
+            # SALVATAGGIO OBBLIGATORIO: Questo popolerà Supabase anche se l'AI scarta la news
+            db.save_news({
+                "url_hash": url_hash, 
+                "ticker": analysis['ticker'], 
+                "score": analysis['score'],
+                "sentiment": analysis['sentiment'], 
+                "x_tweet": analysis.get('x_tweet', ''),
+                "tg_analysis": analysis.get('tg_analysis', ''), 
+                "target_zone": analysis.get('target_zone', 'N/A')
+            })
+
+            # Filtro per l'invio (non per il salvataggio)
             if analysis['ticker'] == 'NONE' or analysis['score'] < 3:
-                db.save_news({"url_hash": url_hash, "ticker": "NONE", "score": 1, "sentiment": "neutral"})
-                # Non stampiamo nulla per non intasare i log di scarti
+                print(f"🗑️ Scartata: Ticker={analysis['ticker']}, Score={analysis['score']}")
                 continue
 
-            print(f"🔥 VALIDA: {analysis['ticker']} (Score: {analysis['score']}) - {article['title'][:50]}")
-            
-            db.save_news({
-                "url_hash": url_hash, "ticker": analysis['ticker'], "score": analysis['score'],
-                "sentiment": analysis['sentiment'], "x_tweet": analysis['x_tweet'],
-                "tg_analysis": analysis['tg_analysis'], "target_zone": analysis.get('target_zone', 'N/A')
-            })
+            print(f"🔥 VALIDA: {analysis['ticker']} (Score: {analysis['score']})")
             
             if analysis['score'] >= 8:
                 await send_to_telegram(analysis)
@@ -152,17 +164,16 @@ async def process_cycle():
                 send_to_x(analysis)
 
         except Exception as e:
-            print(f"❌ Errore analisi: {e}")
-            continue
+            print(f"❌ Errore analisi per questa news: {e}")
 
 async def main_loop():
-    print("🚀 Kinetix AI Automation - UNLOCKED MODE OPERATIONAL...")
+    print("🚀 Kinetix AI - DEEP DEBUG MODE OPERATIONAL...")
     await asyncio.sleep(5) 
     while True:
         try:
             await process_cycle()
         except Exception as e:
-            print(f"❌ Errore critico: {e}")
+            print(f"❌ Errore critico nel ciclo: {e}")
             
         sleep_time = get_dynamic_sleep_time()
         print(f"💤 Ciclo terminato. Prossimo controllo tra {sleep_time/60} minuti...")
