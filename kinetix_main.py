@@ -41,25 +41,28 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Recupera news con query ampia e ricerca globale nelle ultime 24h."""
-    query = "stock market OR wall street OR crypto analysis OR btc OR earnings"
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%S')
+    """Versione di emergenza per forzare il recupero di QUALSIASI news finanziaria."""
+    # Riduciamo la query all'osso per massimizzare le probabilità
+    query = "finance OR stocks OR crypto OR market"
+    
+    # Estendiamo a 48 ore per essere sicuri di prendere le ultime notizie caricate
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=48)).strftime('%Y-%m-%dT%H:%M:%S')
     
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"language=en&sortBy=relevancy&pageSize=40&apiKey={NEWS_API_KEY}"
+        f"language=en&sortBy=publishedAt&pageSize=100&apiKey={NEWS_API_KEY}"
     )
     try:
         response = requests.get(url)
         if response.status_code == 200:
             articles = response.json().get('articles', [])
-            print(f"📡 API CALL: Ricevuti {len(articles)} articoli da NewsAPI.")
+            print(f"📡 API CALL: Ricevuti {len(articles)} articoli (Finestra 48h).")
             return articles
         print(f"❌ ERRORE API ({response.status_code}): {response.text}")
         return []
     except Exception as e:
-        print(f"❌ ERRORE RETE NEWS: {e}")
+        print(f"❌ ERRORE RETE: {e}")
         return []
 
 async def send_to_telegram(analysis):
