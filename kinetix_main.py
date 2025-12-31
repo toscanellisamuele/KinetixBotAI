@@ -14,12 +14,11 @@ from chart_generator import generate_5day_chart
 NEWS_API_KEY = os.environ.get("NEWS_API_KEY")
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 
-# Inizializzazione DB e AI
 db = DatabaseManager()
 ai = AIEngine()
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
-# Inizializzazione X (Twitter) API
+# Inizializzazione X (Twitter)
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
 api_x = tweepy.API(auth, wait_on_rate_limit=True)
@@ -33,7 +32,6 @@ client_x = tweepy.Client(
 )
 
 def get_dynamic_sleep_time():
-    """Ottimizza le chiamate: 15m durante il mercato, 30m di notte."""
     now = datetime.now(timezone.utc)
     if 8 <= now.hour <= 22:
         return 900  # 15 minuti
@@ -41,38 +39,30 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Recupera notizie con un raggio d'azione più ampio (6h) e ricerca in titolo+descrizione."""
-    # Esclusioni mirate per non bloccare accidentalmente la finanza
-    exclude_terms = "-nfl -nba -nhl -soccer -football -jets -broncos -lions"
-    query = f"(stock+market+OR+wall+street+OR+crypto+analysis+OR+trading) {exclude_terms}"
+    """VERSIONE UNLOCKED: Cerca ovunque nelle ultime 24 ore."""
+    # Query più semplice per catturare ogni movimento di mercato
+    query = "stock market OR wall street OR crypto analysis OR btc OR earnings"
     
-    # Finestra di 6 ore per non perdere notizie durante lo stallo notturno
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:%S')
+    # Finestra di 24 ore: garantisce che ci sia sempre materiale da analizzare
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%S')
     
+    # RIMOSSO searchIn=title: cerchiamo in tutto l'articolo (titolo + descrizione + corpo)
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"searchIn=title,description&" # Espanso a descrizione per trovare più contenuti
-        f"language=en&sortBy=publishedAt&pageSize=30&apiKey={NEWS_API_KEY}"
+        f"language=en&sortBy=relevancy&pageSize=40&apiKey={NEWS_API_KEY}"
     )
     try:
         response = requests.get(url)
         if response.status_code == 200:
-            articles = response.json().get('articles', [])
-            # Blacklist locale per pulizia finale
-            forbidden = ['match', 'scored', 'vs', 'highlights', 'playoffs']
-            valid_articles = [
-                a for a in articles 
-                if not any(word in a['title'].lower() for word in forbidden)
-            ]
-            return valid_articles
+            return response.json().get('articles', [])
+        print(f"⚠️ NewsAPI Error: {response.status_code}")
         return []
     except Exception as e:
-        print(f"Errore rete news: {e}")
+        print(f"❌ Errore rete: {e}")
         return []
 
 async def send_to_telegram(analysis):
-    """Invia analisi e grafico."""
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids: return
 
@@ -99,7 +89,6 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Invia post su X."""
     chart_filename = f"chart_x_{analysis['ticker']}.png"
     chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     try:
@@ -122,34 +111,30 @@ def send_to_x(analysis):
         print(f"Errore X: {e}")
 
 async def process_cycle():
-    """Logica con memoria degli scarti per log puliti ed efficienza."""
+    """Logica con memoria degli scarti e filtraggio AI intelligente."""
     print(f"--- Ciclo avviato: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     articles = fetch_from_news_api()
+    print(f"📥 Ricevute {len(articles)} notizie potenziali.")
     
     for article in articles:
         title_for_hash = article['title'].strip().lower()
         url_hash = hashlib.md5(title_for_hash.encode()).hexdigest()
         
-        # 1. Controllo immediato nel DB
         if db.is_news_processed(url_hash):
-            # Non stampiamo nulla per i duplicati per tenere il log pulito
             continue
             
         try:
-            # 2. Analisi AI
             full_text = f"{article['title']}. {article['description']}"
             analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
             
-            # 3. Gestione scarti (Bassa qualità o Ticker assente)
-            if analysis['ticker'] == 'NONE' or analysis['score'] < 2:
-                # SALVIAMO L'HASH ANCHE DEGLI SCARTI: Fondamentale per non ri-analizzarli
+            # Se l'AI boccia la news (non finanziaria o irrilevante), salviamo l'hash e passiamo oltre
+            if analysis['ticker'] == 'NONE' or analysis['score'] < 3:
                 db.save_news({"url_hash": url_hash, "ticker": "NONE", "score": 1, "sentiment": "neutral"})
-                print(f"🗑️ Scartata (Irrilevante): {article['title'][:50]}...")
+                # Non stampiamo nulla per non intasare i log di scarti
                 continue
 
-            # 4. Elaborazione notizia valida
-            print(f"✅ News Valida: {analysis['ticker']} (Score: {analysis['score']}) - {article['title'][:50]}")
+            print(f"🔥 VALIDA: {analysis['ticker']} (Score: {analysis['score']}) - {article['title'][:50]}")
             
             db.save_news({
                 "url_hash": url_hash, "ticker": analysis['ticker'], "score": analysis['score'],
@@ -167,17 +152,17 @@ async def process_cycle():
                 send_to_x(analysis)
 
         except Exception as e:
-            print(f"❌ Errore critico analisi: {e}")
+            print(f"❌ Errore analisi: {e}")
             continue
 
 async def main_loop():
-    print("🚀 Kinetix AI Automation Operational...")
+    print("🚀 Kinetix AI Automation - UNLOCKED MODE OPERATIONAL...")
     await asyncio.sleep(5) 
     while True:
         try:
             await process_cycle()
         except Exception as e:
-            print(f"❌ Errore critico nel ciclo: {e}")
+            print(f"❌ Errore critico: {e}")
             
         sleep_time = get_dynamic_sleep_time()
         print(f"💤 Ciclo terminato. Prossimo controllo tra {sleep_time/60} minuti...")
@@ -187,4 +172,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main_loop())
     except (KeyboardInterrupt, SystemExit):
-        print("🛑 Bot interrotto manualmente.")
+        print("🛑 Bot interrotto.")
