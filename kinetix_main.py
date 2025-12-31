@@ -19,7 +19,7 @@ db = DatabaseManager()
 ai = AIEngine()
 tg_bot = Bot(token=TELEGRAM_TOKEN)
 
-# Inizializzazione X (Twitter) API - v1.1 per Media, v2 per Tweets
+# Inizializzazione X (Twitter) API
 auth = tweepy.OAuthHandler(os.environ.get("X_API_KEY"), os.environ.get("X_API_SECRET"))
 auth.set_access_token(os.environ.get("X_ACCESS_TOKEN"), os.environ.get("X_ACCESS_SECRET"))
 api_x = tweepy.API(auth, wait_on_rate_limit=True)
@@ -41,24 +41,26 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti
 
 def fetch_from_news_api():
-    """Recupera solo notizie recenti con filtri di esclusione sportiva."""
-    exclude_terms = "-nfl -nba -nhl -soccer -football -playoffs -jets -broncos -lions -texans -penguins"
-    query = f"(stock+market+OR+wall+street+OR+crypto+analysis) {exclude_terms}"
+    """Recupera notizie con un raggio d'azione più ampio (6h) e ricerca in titolo+descrizione."""
+    # Esclusioni mirate per non bloccare accidentalmente la finanza
+    exclude_terms = "-nfl -nba -nhl -soccer -football -jets -broncos -lions"
+    query = f"(stock+market+OR+wall+street+OR+crypto+analysis+OR+trading) {exclude_terms}"
     
-    # FORZATURA FRESCHEZZA: Chiediamo solo notizie delle ultime 2 ore
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')
+    # Finestra di 6 ore per non perdere notizie durante lo stallo notturno
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:%S')
     
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"searchIn=title&" 
-        f"language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
+        f"searchIn=title,description&" # Espanso a descrizione per trovare più contenuti
+        f"language=en&sortBy=publishedAt&pageSize=30&apiKey={NEWS_API_KEY}"
     )
     try:
         response = requests.get(url)
         if response.status_code == 200:
             articles = response.json().get('articles', [])
-            forbidden = ['match', 'game', 'vs', 'scored', 'odds', 'coach', 'highlights']
+            # Blacklist locale per pulizia finale
+            forbidden = ['match', 'scored', 'vs', 'highlights', 'playoffs']
             valid_articles = [
                 a for a in articles 
                 if not any(word in a['title'].lower() for word in forbidden)
@@ -70,7 +72,7 @@ def fetch_from_news_api():
         return []
 
 async def send_to_telegram(analysis):
-    """Invia analisi dettagliata e grafico ai sottoscrittori."""
+    """Invia analisi e grafico."""
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids: return
 
@@ -97,7 +99,7 @@ async def send_to_telegram(analysis):
     db.mark_as_posted(analysis['url_hash'], "tg")
 
 def send_to_x(analysis):
-    """Posta analisi su X con lo stesso formato di Telegram."""
+    """Invia post su X."""
     chart_filename = f"chart_x_{analysis['ticker']}.png"
     chart_exists = generate_5day_chart(analysis['ticker'], chart_filename)
     try:
@@ -120,29 +122,35 @@ def send_to_x(analysis):
         print(f"Errore X: {e}")
 
 async def process_cycle():
-    """Logica principale: filtra, analizza e distribuisce."""
+    """Logica con memoria degli scarti per log puliti ed efficienza."""
     print(f"--- Ciclo avviato: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     articles = fetch_from_news_api()
     
     for article in articles:
-        # HASH del TITOLO per stabilità contro URL dinamici
         title_for_hash = article['title'].strip().lower()
         url_hash = hashlib.md5(title_for_hash.encode()).hexdigest()
         
+        # 1. Controllo immediato nel DB
         if db.is_news_processed(url_hash):
-            print(f"⏩ Salto duplicato (Titolo): {article['title'][:40]}...")
+            # Non stampiamo nulla per i duplicati per tenere il log pulito
             continue
             
-        print(f"🔍 Elaborazione Nuova: {article['title'][:50]}...")
-        
         try:
-            analysis = ai.analyze_news(f"{article['title']}. {article['description']}")
+            # 2. Analisi AI
+            full_text = f"{article['title']}. {article['description']}"
+            analysis = ai.analyze_news(full_text)
             analysis['url_hash'] = url_hash
             
+            # 3. Gestione scarti (Bassa qualità o Ticker assente)
             if analysis['ticker'] == 'NONE' or analysis['score'] < 2:
+                # SALVIAMO L'HASH ANCHE DEGLI SCARTI: Fondamentale per non ri-analizzarli
                 db.save_news({"url_hash": url_hash, "ticker": "NONE", "score": 1, "sentiment": "neutral"})
+                print(f"🗑️ Scartata (Irrilevante): {article['title'][:50]}...")
                 continue
 
+            # 4. Elaborazione notizia valida
+            print(f"✅ News Valida: {analysis['ticker']} (Score: {analysis['score']}) - {article['title'][:50]}")
+            
             db.save_news({
                 "url_hash": url_hash, "ticker": analysis['ticker'], "score": analysis['score'],
                 "sentiment": analysis['sentiment'], "x_tweet": analysis['x_tweet'],
@@ -159,14 +167,12 @@ async def process_cycle():
                 send_to_x(analysis)
 
         except Exception as e:
-            print(f"Errore durante l'analisi: {e}")
+            print(f"❌ Errore critico analisi: {e}")
             continue
 
 async def main_loop():
-    """Mantiene il loop attivo gestendo avvio e attesa."""
     print("🚀 Kinetix AI Automation Operational...")
     await asyncio.sleep(5) 
-    
     while True:
         try:
             await process_cycle()
