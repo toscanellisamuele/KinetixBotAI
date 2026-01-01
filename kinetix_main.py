@@ -43,28 +43,19 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """VERSIONE CECCHINO: Solo news fresche e ultra-pertinenti."""
-    # Query specifica per il core del progetto: Mercati, Analisi Tecnica, Crypto, Earnings
-    query = "(stock market OR Wall Street OR crypto analysis OR btc OR earnings) -sport -football"
+    """Ricerca mirata su movimenti aziendali e mercati."""
+    # Questa query cerca simboli di borsa (NYSE, NASDAQ) e parole chiave finanziarie
+    # che compaiono tipicamente nei report di Yahoo Finance.
+    query = "(stock OR shares OR listing OR 'price target' OR 'quarterly results' OR crypto) AND (NYSE OR NASDAQ OR SEC)"
     
-    # Restringiamo a 1 ORA. NewsAPI non prenderà nulla di più vecchio.
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%S')
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')
     
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
+        f"language=en&sortBy=publishedAt&pageSize=20&apiKey={NEWS_API_KEY}"
     )
-    try:
-        response = requests.get(url)
-        if response.status_code == 200:
-            articles = response.json().get('articles', [])
-            print(f"📡 API News: Ricevute {len(articles)} news nell'ultima ora.")
-            return articles
-        return []
-    except Exception as e:
-        print(f"❌ Errore API News: {e}")
-        return []
+    # ... resto del codice
 
 async def send_to_telegram(analysis):
     chat_ids = db.get_watchlist_users(analysis['ticker'])
