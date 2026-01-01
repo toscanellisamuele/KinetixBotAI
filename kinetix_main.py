@@ -43,32 +43,35 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """Versione blindata: cerca movimenti aziendali e restituisce sempre una lista."""
-    # Query focalizzata su aziende (Yahoo Finance Style)
-    query = "(stock OR shares OR listing OR 'price target' OR 'quarterly results') AND (NYSE OR NASDAQ OR SEC)"
+    """Filtro equilibrato: cerca aziende e crypto nelle ultime 6 ore."""
+    # Cerchiamo termini finanziari generici + crypto per non restare a secco se il NYSE è chiuso
+    query = "(stock OR shares OR crypto OR bitcoin OR 'price target' OR 'market analysis')"
     
-    # Finestra di 2 ore per essere "sul pezzo"
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')
+    # Allarghiamo a 6 ore: è il tempo giusto per non perdere i movimenti asiatici/europei
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:%S')
     
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"language=en&sortBy=publishedAt&pageSize=20&apiKey={NEWS_API_KEY}"
+        f"language=en&sortBy=publishedAt&pageSize=30&apiKey={NEWS_API_KEY}"
     )
     
     try:
         response = requests.get(url, timeout=10)
         if response.status_code == 200:
             articles = response.json().get('articles', [])
-            # Se articles è None per qualche motivo strano, forziamo lista vuota
+            # IMPORTANTE: Se non trova nulla, stampiamo un messaggio di log chiaro
+            if not articles:
+                print("📡 NewsAPI: Nessuna notizia fresca nelle ultime 6 ore.")
+            else:
+                print(f"📡 NewsAPI: Trovati {len(articles)} potenziali articoli.")
             return articles if articles is not None else []
         
-        print(f"⚠️ NewsAPI ha risposto con errore {response.status_code}: {response.text}")
-        return [] # Ritorna lista vuota, così il ciclo FOR non crasha
-        
+        print(f"⚠️ Errore API {response.status_code}")
+        return []
     except Exception as e:
-        print(f"❌ Errore di connessione NewsAPI: {e}")
-        return [] # Ritorna lista vuota per evitare il 'NoneType' error
+        print(f"❌ Errore connessione: {e}")
+        return []
 
 async def send_to_telegram(analysis):
     chat_ids = db.get_watchlist_users(analysis['ticker'])
