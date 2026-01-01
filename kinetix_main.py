@@ -43,32 +43,35 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """TEST ULTIMATUM: Usa l'endpoint Headlines, più semplice e diretto."""
-    # Cerchiamo le notizie principali di economia/affari
+    """CONFIGURAZIONE STANDARD: Ottimizzata per operatività quotidiana 24/7."""
+    # Cerchiamo i termini che indicano un movimento di mercato reale
+    query = "(stock OR shares OR crypto OR 'price target' OR 'upgraded' OR 'breakout' OR 'earnings')"
+    
+    # Finestra di 4 ore: perfetta per catturare i movimenti pre-market e post-market
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=4)).strftime('%Y-%m-%dT%H:%M:%S')
+    
     url = (
-        f"https://newsapi.org/v2/top-headlines?category=business&"
-        f"language=en&pageSize=10&apiKey={NEWS_API_KEY}"
+        f"https://newsapi.org/v2/everything?q={query}&"
+        f"from={from_time}&"
+        f"language=en&sortBy=publishedAt&pageSize=25&apiKey={NEWS_API_KEY}"
     )
     
     try:
         response = requests.get(url, timeout=10)
-        print(f"DEBUG Status: {response.status_code}") # Questo ci dirà se la chiave è valida
-        
         if response.status_code == 200:
             articles = response.json().get('articles', [])
-            if not articles:
-                print("📡 NewsAPI: Connesso, ma lista articoli vuota.")
-            else:
-                print(f"📡 NewsAPI: SUCCESSO! Trovati {len(articles)} articoli.")
-            return articles
-        elif response.status_code == 401:
-            print("❌ Errore 401: La tua NEWS_API_KEY non è valida o è malconfigurata.")
-        elif response.status_code == 429:
-            print("❌ Errore 429: Hai esaurito le chiamate gratuite per oggi.")
+            if articles:
+                print(f"📡 NewsAPI: Recuperati {len(articles)} articoli (Finestra 4h).")
+            return articles if articles is not None else []
         return []
     except Exception as e:
-        print(f"❌ Errore fatale: {e}")
+        print(f"❌ Errore API: {e}")
         return []
+
+# --- Nel process_cycle, modifica la soglia di invio ---
+# Cerca questa riga e cambiala così:
+# if analysis['score'] >= 7:  <-- Da 8 passiamo a 7 per Telegram
+#     await send_to_telegram(analysis)
 
 async def send_to_telegram(analysis):
     chat_ids = db.get_watchlist_users(analysis['ticker'])
