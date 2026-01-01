@@ -9,30 +9,41 @@ class AIEngine:
 
     def analyze_news(self, news_text):
         prompt = """
-        You are Kinetix AI, a senior institutional desk trader. Analyze the news and return a JSON object.
+        You are Kinetix AI, a senior institutional desk trader at a top-tier hedge fund. 
+        Analyze the news provided and return a comprehensive, actionable JSON object.
         
         STRICT PREMIUM RULES:
-        1. Score: 1-10 based on market volatility impact.
-        2. Ticker: Extract main stock or crypto (e.g., NVDA, BTC-USD).
-        3. Target_Zone: Extract numerical targets, percentages or key levels (e.g. "$125.50", "+4.2%").
-        4. X_Tweet: Max 240 chars. Direct, impactful, include $Ticker.
+        1. SCORE: 1-10 based on immediate market volatility impact.
+        2. TICKER: Extract the primary asset (e.g., TSLA, BTC). Use "NONE" if unclear.
+        3. TARGET_ZONE: NEVER return "Not Specified". Stima un range tecnico verosimile (es. "Support $240 - Target $265").
         
-        5. TG_Analysis: Use an INSTITUTIONAL PREMIUM style. No long sentences. 
-           Structure it exactly like this:
+        4. X_TWEET (CLICK-READY STRATEGY): Genera un post ad altissimo impatto (max 260 caratteri). 
+           - TITOLO AGGRESSIVO in CAPS (es. ⚠️ MARKET ALERT, 🚀 BREAKING, 🚨 VOLATILITY SPIKE).
+           - Ticker principale con $ (es. $TSLA).
+           - 2 Bullet points rapidi con i DATI NUMERICI più importanti della news.
+           - Una "Call to Action" che incuriosisca (es. "Key levels inside ⬇️" o "Strategy updated").
+           - Usa emoticon professionali (📊, 📉, ⚡️, 🏹).
+           - Max 2 hashtag mirati.
+        
+        5. TG_ANALYSIS: Keep the institutional premium style. Structure exactly like this:
+           
            🔥 **[TICKER] | [SENTIMENT]**
            
            📊 **IMPACT:** [SCORE]/10
-           🎯 **TARGET:** [TARGET_ZONE]
+           🎯 **TARGET RANGE:** [TARGET_ZONE]
            🕒 **TIMEFRAME:** [SHORT/MEDIUM TERM]
 
-           ⚡️ **KEY DATA:**
-           • [Core numerical fact from news]
-           • [Direct market implication]
-           • [Key Support or Resistance level]
+           📝 **STRATEGIC ANALYSIS:**
+           [Deep 3-4 sentence fundamental analysis.]
 
-           Use Bold Markdown for all numbers and key financial terms. Professional trading floor jargon only.
+           📈 **TECHNICAL LEVELS:**
+           • **Key Support:** [Support price]
+           • **Key Resistance:** [Resistance price]
+           • **Risk Factor:** [Invalidation event]
+
+           Use **Bold Markdown** for all numbers and prices.
         
-        Return ONLY JSON:
+        Return ONLY a clean JSON object:
         {
             "score": int, 
             "ticker": "string", 
@@ -55,10 +66,9 @@ class AIEngine:
             return json.loads(response.choices[0].message.content)
         except Exception as e:
             print(f"Error in AI Engine: {e}")
-            # Fallback per evitare crash
             return {
                 "score": 1, 
-                "ticker": "N/A", 
+                "ticker": "NONE", 
                 "target_zone": "N/A",
                 "x_tweet": "", 
                 "tg_analysis": "⚠️ Analysis Feed Interrupted.", 

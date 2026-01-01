@@ -72,6 +72,7 @@ async def send_to_telegram(analysis):
     if not chat_ids: return
     success = generate_5day_chart(analysis['ticker'], "chart.png")
     prefix = "🚨 **EMERGENCY ALERT** 🚨\n\n" if analysis['score'] == 10 else "📈 **KINETIX ANALYSIS**\n\n"
+    # Formattazione Premium per Telegram
     message = (
         f"{prefix}📊 **Asset:** ${analysis['ticker']}\n"
         f"🎯 **Target Zone:** {analysis.get('target_zone', 'N/A')}\n"
@@ -132,9 +133,11 @@ async def process_cycle():
                 "tg_analysis": analysis.get('tg_analysis', ''), "target_zone": analysis.get('target_zone', 'N/A')
             })
             if analysis['ticker'] != 'NONE':
+                # Telegram: Score 8+
                 if analysis['score'] >= 8:
                     await send_to_telegram(analysis)
                 
+                # Twitter: Score 7+ ogni 30 min (1800s)
                 last_x = db.get_last_x_post_time()
                 if last_x.tzinfo is None: last_x = last_x.replace(tzinfo=timezone.utc)
                 seconds_since_last_tweet = (datetime.now(timezone.utc) - last_x).total_seconds()
