@@ -43,33 +43,31 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """QUERY DI TEST: Verifica se il sistema riceve dati caricando news generiche."""
-    # Usiamo termini universali per forzare la ricezione di risultati
-    query = "world OR news OR technology"
-    
-    # Allarghiamo a 24 ore per garantire che ci siano articoli pronti
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%S')
-    
+    """TEST ULTIMATUM: Usa l'endpoint Headlines, più semplice e diretto."""
+    # Cerchiamo le notizie principali di economia/affari
     url = (
-        f"https://newsapi.org/v2/everything?q={query}&"
-        f"from={from_time}&"
-        f"language=en&sortBy=publishedAt&pageSize=10&apiKey={NEWS_API_KEY}"
+        f"https://newsapi.org/v2/top-headlines?category=business&"
+        f"language=en&pageSize=10&apiKey={NEWS_API_KEY}"
     )
     
     try:
         response = requests.get(url, timeout=10)
+        print(f"DEBUG Status: {response.status_code}") # Questo ci dirà se la chiave è valida
+        
         if response.status_code == 200:
             articles = response.json().get('articles', [])
             if not articles:
-                print("📡 NewsAPI TEST: Nessun articolo trovato nemmeno con query generica.")
+                print("📡 NewsAPI: Connesso, ma lista articoli vuota.")
             else:
-                print(f"📡 NewsAPI TEST: Trovati {len(articles)} articoli generici. Il sistema funziona!")
-            return articles if articles is not None else []
-        
-        print(f"⚠️ Errore API nel test: {response.status_code}")
+                print(f"📡 NewsAPI: SUCCESSO! Trovati {len(articles)} articoli.")
+            return articles
+        elif response.status_code == 401:
+            print("❌ Errore 401: La tua NEWS_API_KEY non è valida o è malconfigurata.")
+        elif response.status_code == 429:
+            print("❌ Errore 429: Hai esaurito le chiamate gratuite per oggi.")
         return []
     except Exception as e:
-        print(f"❌ Errore connessione nel test: {e}")
+        print(f"❌ Errore fatale: {e}")
         return []
 
 async def send_to_telegram(analysis):
