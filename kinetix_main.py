@@ -43,17 +43,17 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """CONFIGURAZIONE STANDARD: Ottimizzata per operatività quotidiana 24/7."""
-    # Cerchiamo i termini che indicano un movimento di mercato reale
-    query = "(stock OR shares OR crypto OR 'price target' OR 'upgraded' OR 'breakout' OR 'earnings')"
+    """Ingresso equilibrato: Finestra ampia (8h) ma volume ridotto (10 news)."""
+    # Query che include macro e investing per non restare a secco
+    query = "(stock OR market OR crypto OR investing OR 'central bank' OR economy OR 'price target')"
     
-    # Finestra di 4 ore: perfetta per catturare i movimenti pre-market e post-market
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=4)).strftime('%Y-%m-%dT%H:%M:%S')
+    # 8 ore copre bene i cambi di fuso orario senza sovraccaricare
+    from_time = (datetime.now(timezone.utc) - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M:%S')
     
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"language=en&sortBy=publishedAt&pageSize=25&apiKey={NEWS_API_KEY}"
+        f"language=en&sortBy=publishedAt&pageSize=10&apiKey={NEWS_API_KEY}"
     )
     
     try:
@@ -61,18 +61,13 @@ def fetch_from_news_api():
         if response.status_code == 200:
             articles = response.json().get('articles', [])
             if articles:
-                print(f"📡 NewsAPI: Recuperati {len(articles)} articoli (Finestra 4h).")
+                print(f"📡 NewsAPI: Analisi di {len(articles)} articoli (Finestra 8h).")
             return articles if articles is not None else []
         return []
     except Exception as e:
-        print(f"❌ Errore API: {e}")
+        print(f"❌ Errore NewsAPI: {e}")
         return []
-
-# --- Nel process_cycle, modifica la soglia di invio ---
-# Cerca questa riga e cambiala così:
-# if analysis['score'] >= 7:  <-- Da 8 passiamo a 7 per Telegram
-#     await send_to_telegram(analysis)
-
+        
 async def send_to_telegram(analysis):
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids: return
