@@ -43,31 +43,31 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """VERSIONE DEFINITIVA: Bilanciata per qualità e freschezza (12h)."""
-    # Query professionale che copre Stock, Crypto e Macro
-    query = "(stock OR shares OR crypto OR bitcoin OR 'price target' OR 'market analysis')"
-    
-    # 12 ore è il compromesso perfetto: non perdi le news della notte ma eviti l'antichità
-    from_time = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M:%S')
-    
+    """TEST ULTIMATUM: Usa l'endpoint Headlines, più semplice e diretto."""
+    # Cerchiamo le notizie principali di economia/affari
     url = (
-        f"https://newsapi.org/v2/everything?q={query}&"
-        f"from={from_time}&"
-        f"language=en&sortBy=publishedAt&pageSize=20&apiKey={NEWS_API_KEY}"
+        f"https://newsapi.org/v2/top-headlines?category=business&"
+        f"language=en&pageSize=10&apiKey={NEWS_API_KEY}"
     )
     
     try:
         response = requests.get(url, timeout=10)
+        print(f"DEBUG Status: {response.status_code}") # Questo ci dirà se la chiave è valida
+        
         if response.status_code == 200:
             articles = response.json().get('articles', [])
             if not articles:
-                print("📡 NewsAPI: Nessuna news rilevante nelle ultime 12 ore.")
+                print("📡 NewsAPI: Connesso, ma lista articoli vuota.")
             else:
-                print(f"📡 NewsAPI: Recuperati {len(articles)} articoli per analisi.")
-            return articles if articles is not None else []
+                print(f"📡 NewsAPI: SUCCESSO! Trovati {len(articles)} articoli.")
+            return articles
+        elif response.status_code == 401:
+            print("❌ Errore 401: La tua NEWS_API_KEY non è valida o è malconfigurata.")
+        elif response.status_code == 429:
+            print("❌ Errore 429: Hai esaurito le chiamate gratuite per oggi.")
         return []
     except Exception as e:
-        print(f"❌ Errore: {e}")
+        print(f"❌ Errore fatale: {e}")
         return []
 
 async def send_to_telegram(analysis):
