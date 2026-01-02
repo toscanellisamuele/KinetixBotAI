@@ -43,35 +43,31 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """Filtro ad ampio spettro: Massimizza la ricezione news senza eccedere il limite API."""
-    # Abbiamo aggiunto termini come 'stocks', 'forex', 'fed' e 'nasdaq' 
-    # che sono i motori principali delle news del 2 Gennaio.
-    query = "(stocks OR market OR crypto OR 'price target' OR 'nasdaq' OR 'fed' OR 'investing')"
+    """VERSIONE DEFINITIVA: Bilanciata per qualità e freschezza (12h)."""
+    # Query professionale che copre Stock, Crypto e Macro
+    query = "(stock OR shares OR crypto OR bitcoin OR 'price target' OR 'market analysis')"
     
-    # Portiamo la finestra a 12 ore. In questo modo, se il bot ha saltato qualcosa 
-    # durante la notte asiatica o l'apertura europea, lo recupera ora.
+    # 12 ore è il compromesso perfetto: non perdi le news della notte ma eviti l'antichità
     from_time = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M:%S')
     
     url = (
         f"https://newsapi.org/v2/everything?q={query}&"
         f"from={from_time}&"
-        f"language=en&sortBy=publishedAt&pageSize=15&apiKey={NEWS_API_KEY}"
+        f"language=en&sortBy=publishedAt&pageSize=20&apiKey={NEWS_API_KEY}"
     )
     
     try:
         response = requests.get(url, timeout=10)
         if response.status_code == 200:
             articles = response.json().get('articles', [])
-            if articles:
-                print(f"📡 NewsAPI: Recuperati {len(articles)} articoli (Finestra 12h).")
+            if not articles:
+                print("📡 NewsAPI: Nessuna news rilevante nelle ultime 12 ore.")
             else:
-                print("📡 NewsAPI: Ancora nessuna notizia trovata con i nuovi filtri.")
+                print(f"📡 NewsAPI: Recuperati {len(articles)} articoli per analisi.")
             return articles if articles is not None else []
-        
-        print(f"⚠️ Errore API {response.status_code}: {response.text}")
         return []
     except Exception as e:
-        print(f"❌ Errore di connessione: {e}")
+        print(f"❌ Errore: {e}")
         return []
 
 async def send_to_telegram(analysis):
