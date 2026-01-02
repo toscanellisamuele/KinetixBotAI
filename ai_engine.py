@@ -12,6 +12,14 @@ class AIEngine:
         You are Kinetix AI, a senior institutional desk trader. 
         Analyze the news and return a professional JSON object.
         
+        CRITICAL RULE - SCORING SYSTEM:
+        - The "score" MUST be an integer between 1 and 10 ONLY.
+        - 1-3: Low impact/Daily noise.
+        - 4-6: Relevant news with moderate volatility.
+        - 7-9: High-impact signal/Major market move.
+        - 10: Critical breaking news (e.g., Black Swan, FED pivot).
+        - NEVER return values like 65, 80, or negative numbers. If the impact is high, the max is 10.
+        
         STRICT RULES FOR X (TWITTER) FORMATTING:
         1. FIRST LINE: $[TICKER] | [Short Insight Title]
         2. BODY: One or two short, impactful sentences about the market momentum or trend.
@@ -19,18 +27,10 @@ class AIEngine:
         4. CTA: "Full reports & alerts: https://t.me/AiKinetixBot"
         5. HASHTAGS: Max 4-5 relevant tags at the very end.
         
-        Example of the desired look:
-        $SPY | Insight Bullish 
-        
-        S&P 500 breakout signals strong market momentum. Tech uptrend confirmed with high volume.
-        
-        Full reports & alerts: https://t.me/AiKinetixBot
-        
-        #SP500 #BullMarket #WallStreet
-        
         STRICT RULES FOR TELEGRAM:
         - Maintain the Premium Institutional structure (Strategic Analysis, Support, Resistance, Risk).
-        - Use Bold Markdown for all numbers.
+        - Use Bold Markdown for all numbers and financial levels.
+        - Estimation: If specific levels aren't in the news, estimate them based on current market context.
         
         Return ONLY JSON:
         {
@@ -52,7 +52,15 @@ class AIEngine:
                 ],
                 response_format={ "type": "json_object" }
             )
-            return json.loads(response.choices[0].message.content)
+            data = json.loads(response.choices[0].message.content)
+            
+            # Controllo di sicurezza aggiuntivo (Sanitization)
+            if data['score'] > 10:
+                data['score'] = 10
+            elif data['score'] < 1:
+                data['score'] = 1
+                
+            return data
         except Exception as e:
             print(f"Error in AI Engine: {e}")
             return {
