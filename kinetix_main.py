@@ -43,33 +43,30 @@ def get_dynamic_sleep_time():
         return 1800 # 30 minuti di notte
 
 def fetch_from_news_api():
-    """TEST ULTIMATUM: Usa l'endpoint Headlines, più semplice e diretto."""
-    # Cerchiamo le notizie principali di economia/affari
+    """Versione Stabile: Basata su Headlines Business (la più affidabile)."""
+    # Usiamo l'endpoint top-headlines che ha funzionato meglio
     url = (
         f"https://newsapi.org/v2/top-headlines?category=business&"
-        f"language=en&pageSize=10&apiKey={NEWS_API_KEY}"
+        f"language=en&pageSize=15&apiKey={NEWS_API_KEY}"
     )
     
     try:
         response = requests.get(url, timeout=10)
-        print(f"DEBUG Status: {response.status_code}") # Questo ci dirà se la chiave è valida
+        # Il DEBUG Status è fondamentale per capire se la chiave è attiva
+        print(f"DEBUG Status: {response.status_code}") 
         
         if response.status_code == 200:
             articles = response.json().get('articles', [])
             if not articles:
-                print("📡 NewsAPI: Connesso, ma lista articoli vuota.")
+                print("📡 NewsAPI: Connesso, ma nessun titolo in evidenza.")
             else:
-                print(f"📡 NewsAPI: SUCCESSO! Trovati {len(articles)} articoli.")
+                print(f"📡 NewsAPI: SUCCESSO! Trovati {len(articles)} titoli caldi.")
             return articles
-        elif response.status_code == 401:
-            print("❌ Errore 401: La tua NEWS_API_KEY non è valida o è malconfigurata.")
-        elif response.status_code == 429:
-            print("❌ Errore 429: Hai esaurito le chiamate gratuite per oggi.")
         return []
     except Exception as e:
-        print(f"❌ Errore fatale: {e}")
+        print(f"❌ Errore API: {e}")
         return []
-
+        
 async def send_to_telegram(analysis):
     chat_ids = db.get_watchlist_users(analysis['ticker'])
     if not chat_ids: return
